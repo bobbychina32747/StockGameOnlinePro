@@ -96,6 +96,13 @@ export class BotPlayerService {
         @Optional() private readonly seasonService?: SeasonService,
     ) {}
 
+    findBotAccount(username: string, market: string) {
+        return this.accountRepo?.findOne({
+            where: { marketMode: market, user: { username, isBot: true } },
+            relations: { positions: true },
+        });
+    }
+
     // 回调注入：机器人只通过宿主给的 getSymbols/getPrice 观察行情，不读行情服务内部状态
     configure(opts: BotCallbacks) {
         const o = opts || {};

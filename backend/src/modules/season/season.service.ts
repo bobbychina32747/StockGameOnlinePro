@@ -6,6 +6,7 @@ import { Season, SeasonStatus, SeasonType } from '../../infrastructure/database/
 import { EntryStatus, SeasonEntry } from '../../infrastructure/database/entities/season-entry.entity';
 import { Account } from '../../infrastructure/database/entities/account.entity';
 import { computeLiveEquity } from '../../common/live-equity';
+import { publicBotIdentity } from '../../common/public-bot';
 
 // Phase C: 模拟大赛 V1（快照净值赛 MVP：10 游戏日滚动赛季、手动报名、收益率排序、荣誉奖励、赛季中禁重置/划转/基金）
 // 行情引擎注入：默认 CN 实例 + HK/US 字符串 token（与 market-data.module 工厂一致）
@@ -184,7 +185,10 @@ export class SeasonService {
         const accountIds = [...new Set(entries.map((e) => e.accountId).filter(Boolean))];
         const acctById = new Map<string, any>();
         if (accountIds.length) {
-            const batch = await this.accountRepo.find({ where: { id: In(accountIds) }, relations: ['positions'] });
+            const select = { id:true, cash:true, totalEquity:true, borrowed:true, shortCollateral:true,
+                positions:{id:true,symbol:true,longQty:true,shortQty:true}, user:{username:true,isBot:true} } as const;
+            const relations = ['positions', 'user'];
+            const batch = await this.accountRepo.find({ where: { id: In(accountIds) }, relations, select });
             for (const a of batch || [])
                 acctById.set(a.id, a);
             // 补齐兜底：简化仓储（单测 fake 的 where 比较是"按值相等"，认不出 In()）批量查不到时逐条查，
@@ -192,7 +196,7 @@ export class SeasonService {
             for (const id of accountIds) {
                 if (acctById.has(id))
                     continue;
-                const one = await this.accountRepo.findOne({ where: { id }, relations: ['positions'] });
+                const one = await this.accountRepo.findOne({ where: { id }, relations, select });
                 if (one)
                     acctById.set(one.id, one);
             }
@@ -208,11 +212,13 @@ export class SeasonService {
             const row = byUser.get(e.userId);
             row.startSum += Number(e.startEquity);
             const account = acctById.get(e.accountId);
+            if (account?.user?.isBot === true) row.botKey = account.user.username;
             const live = account ? computeLiveEquity(account, account.positions || [], prices) : null;
             row.equitySum += live === null ? Number(account ? account.totalEquity : e.startEquity) : live;
         }
         const rows = [...byUser.values()].map((r) => ({
             userId: r.userId,
+            ...(r.botKey ? publicBotIdentity(r.botKey) : {}),
             seasonReturn: r.startSum > 0 ? ((r.equitySum - r.startSum) / r.startSum) * 100 : 0,
             seasonPnl: Number((r.equitySum - r.startSum).toFixed(2)),
         })).sort((a, b) => b.seasonReturn - a.seasonReturn).slice(0, Math.min(Math.max(Number(limit) || 20, 1), 100));

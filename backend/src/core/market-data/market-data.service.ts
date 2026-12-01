@@ -13,10 +13,11 @@ import * as market_utils_1 from '../../common/market-utils';
 import * as market_maker_1 from './market-maker';
 import * as fundamentals_1 from './fundamentals';
 import * as ai_opponents_1 from './ai-opponents';
-import { gameTradingTime, tradingMinutesFor, realTradingTime, exchangeTime, exchangeParts, exchangeSessions, completedTradingDates, realMarketClock, isExchangeTradingDate } from '../../common/data/trading-calendar';
+import { type CalendarMarket, gameTradingTime, tradingMinutesFor, realTradingTime, exchangeTime, exchangeParts, exchangeSessions, completedTradingDates, realMarketClock, isExchangeTradingDate } from '../../common/data/trading-calendar';
 import { calibratedShock, heavyTail, unifiedInstruments, intrabarRange } from '../../common/unified-market';
 import { HISTORY_CACHE_LIMITS, restoreHistoryCache, persistCandleBatches } from './history-cache';
 import { aiEntryScore, aiPolicyDirection, aiPortfolioRisk } from './ai-risk-policy';
+import { aiPortfolio, type AiHolding } from './ai-portfolio';
 import { dailyFactorDrift, dailyValueDrift } from './price-drift';
 import { MarketRuntimeStore, encodeAiLedger, decodeAiLedger } from './runtime-state';
 import { calibratedVolume, modeledFloatShares, eventVolumeIncrement } from '../../common/volume-model';
@@ -102,7 +103,7 @@ export class MarketDataService {
     private readonly klineRepo: Repository<Kline>;
     private readonly dividendEventRepo: Repository<DividendEvent>;
     private readonly engine: TradingEngineService;
-    private readonly market: string;
+    private readonly market: CalendarMarket;
     private readonly logger: Logger;
     // ─── 行情状态 ───
     private stocks: Map<string, any>;
@@ -167,7 +168,7 @@ export class MarketDataService {
         // 反编译版签名的 design:paramtypes 只有 4 项（第 5 参 Nest 不解析 → 用默认值 'CN'）；
         // 真装饰器会为这个无标注参数补一项 Object/String 元数据，Nest 会当作令牌去解析并启动失败，
         // 故必须标 @Optional()：解析不到时注入 undefined → 默认值 'CN' 生效，与重构前行为一致。
-        @Optional() market = 'CN',
+        @Optional() market: CalendarMarket = 'CN',
     ) {
         this.stockRepo = stockRepo;
         this.market = market; // 三服务器：CN/HK/US 独立实例
@@ -1449,8 +1450,7 @@ export class MarketDataService {
             const ledger = this.aiLedger[i];
             let holdingsValue = 0;
             for (const [sym, pos] of ledger.positions.entries()) {
-                const st = this.stocks.get(sym);
-                holdingsValue += pos.qty * (st ? Number(st.price) : pos.cost);
+                holdingsValue += pos.qty * (this.getLastPrice(sym) ?? pos.cost);
             }
             const equity = Number(ledger.cash) + holdingsValue;
             ledger.equityHistory = (ledger.equityHistory || []).slice(-60);
@@ -1480,8 +1480,7 @@ export class MarketDataService {
             const ledger = this.aiLedger[i];
             let holdingsValue = 0;
             for (const [sym, pos] of ledger.positions.entries()) {
-                const st = this.stocks.get(sym);
-                holdingsValue += pos.qty * (st ? Number(st.price) : pos.cost);
+                holdingsValue += pos.qty * (this.getLastPrice(sym) ?? pos.cost);
             }
             const equity = Number(ledger.cash) + holdingsValue;
             const initial = Number(ledger.initialCash) || Number(agent.cash) || 1;
@@ -1521,6 +1520,22 @@ export class MarketDataService {
         }
         return out.sort((a, b) => b.pnlPct - a.pnlPct);
     }
+    portfolioQuote(symbol: string) {
+        const stock = this.stocks.get(symbol) ?? this.poolBySymbol.get(symbol);
+        return { name: stock?.name || symbol, code: stock?.code || symbol, price: this.getLastPrice(symbol) };
+    }
+
+    opponentPortfolio(id: string) {
+        const index = this.aiAgents.findIndex(agent => agent.id === id);
+        if (index < 0) return null;
+        const ledger = this.aiLedger[index];
+        const positions: AiHolding[] = [];
+        for (const [symbol, pos] of ledger.positions) {
+            positions.push({ symbol, quantity: pos.qty, fallbackCost: pos.cost });
+        }
+        return aiPortfolio(this.market, Number(ledger.cash), 0, 0, positions, symbol => this.portfolioQuote(symbol));
+    }
+
     // ─── P4 订单流信号公开化：OFI + 机构/游资大单净流入 + P5 券源池 ───
     getFlowSignals(symbol) {
         const book = this.engine ? this.engine.getOrderBook(symbol) : null;

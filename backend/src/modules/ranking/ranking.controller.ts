@@ -15,7 +15,8 @@ export class RankingController {
         @Query('limit') limit: number,
         @Query('sort') sort: string,
         @Query('market') market: string,
+        @Query('botsOnly') botsOnly?: string,
     ) {
-        return this.rankingService.getRankings(limit || 20, sort || 'totalReturn', market || 'ALL');
+        return this.rankingService.getRankings(limit || 20, sort || 'totalReturn', market || 'ALL', botsOnly === 'true');
     }
 }

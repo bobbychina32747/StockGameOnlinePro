@@ -80,6 +80,15 @@ Object.assign(english,{
   '刷新':'Refresh','分钟':'min','股票':'Stock'
 });
 Object.assign(traditional,{赚:'賺',资:'資',报:'報',酬:'酬',账:'帳',领:'領',汇:'匯',发:'發',证:'證',实:'實',传:'傳',闻:'聞',观:'觀',趋:'趨',涨:'漲',换:'換',载:'載',暂:'暫',录:'錄',间:'間',单:'單',乐:'樂'});
+Object.assign(english, {
+  '查看持仓':'View holdings','股票配置':'Stock allocation','持仓读取失败':'Could not load holdings','正在读取持仓…':'Loading holdings…',
+  '股数':'Shares','持仓市值':'Market value','占净资产':'% of equity','按成本估值':'Valued at cost','当前没有股票持仓':'No stocks held',
+  '部分持仓缺少报价，净资产和占比暂不可用。':'Some quotes are missing. Net equity and weights are unavailable.',
+  '净资产':'Net equity','现金':'Cash','融资负债':'Margin debt','冻结保证金':'Margin collateral','基金市值':'Fund value','关闭':'Close',
+  '赛季排名':'Season standings','机器人玩家排行':'Bot player rankings','排行榜读取失败':'Could not load rankings',
+  '正在读取排行榜…':'Loading rankings…','暂无机器人玩家':'No bot players','总收益率':'Total return'
+});
+Object.assign(traditional,{仓:'倉',净:'淨',现:'現',数:'數',占:'佔',没:'沒',机:'機',页:'頁',暂:'暫',读:'讀',败:'敗',负:'負',债:'債',冻:'凍',结:'結',额:'額',关:'關',闭:'閉',证:'證',报:'報'});
 const keys=Object.keys(english).sort((a,b)=>b.length-a.length);
 export function translate(text:string,language=currentLanguage()):string {
   if(language==='zh-CN')return text;

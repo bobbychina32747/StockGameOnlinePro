@@ -76,6 +76,19 @@ export class UnifiedController {
   @Get('competition') async competition(@Req() request:any){const {token,p}=await this.player(request);
     const [current,leaderboard,history,schedule,opponents]=await Promise.all(['/api/season/current','/api/season/leaderboard?market='+p.market,'/api/season/history','/api/season/schedule','/api/market/ai-opponents'].map(path=>this.auth.forward(token,path)));
     return {current,leaderboard,history,schedule,opponents:opponents.filter((r:any)=>r.market===p.market)};}
+  @Get('ai-portfolio')
+  async aiPortfolio(@Query('kind') kind:string, @Query('id') id:string, @Req() request:any) {
+    const {token,p} = await this.player(request);
+    if (!['bot','opponent'].includes(kind) || typeof id !== 'string' || !id.trim() || id.length > 80) throw new BadRequestException('AI 选择无效');
+    const params = new URLSearchParams({market:p.market, kind, id});
+    return this.auth.forward(token, '/api/market/ai-portfolio?' + params);
+  }
+  @Get('bot-rankings')
+  async botRankings(@Req() request:any) {
+    const {token,p} = await this.player(request);
+    const rows = await this.auth.forward(token, '/api/ranking?market=' + p.market + '&botsOnly=true&limit=50');
+    return rows.filter((row:{market:string; isBot?:boolean}) => row.market === p.market && row.isBot === true);
+  }
   @Post('backtest') async backtest(@Body() body:any,@Req() request:any){const {token,p}=await this.player(request);const bars=await this.ledger.history(token,p,body?.symbol,'day');
     try{return backtest(body.symbol,bars.slice(0,-1),body.strategy,20261010);}catch(error){if(error instanceof RuleError)throw new BadRequestException(error.message);throw error;}}
 }

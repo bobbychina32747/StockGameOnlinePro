@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { marketApi } from '../../services/api.client';
 import { useAccountStore, useMarketStore, useUIStore } from '../../store';
 import { CollapsibleCard } from './CollapsibleCard';
+import { AiPortfolioDialog, AiPortfolioLink, type AiSelection } from './AiPortfolioDialog';
 
 // Phase F: AI 在线自适应档位 → 一句话可解释的中文标签（团队 C1/R11）
 // aggressive = 最近战绩好、出手更凶；cautious = 亏损后主动收缩；normal = 常态
@@ -20,6 +21,8 @@ export function AIAssistant() {
   const klines = useMarketStore((s) => s.klines);
   const latestNews = useUIStore((s) => s.latestNews);
   const selectedSymbol = useUIStore((s) => s.selectedSymbol);
+  const market = useUIStore(s => s.marketMode);
+  const [selected,setSelected] = useState<AiSelection|null>(null);
   const account = useAccountStore((s) => s.account);
   const [voiceOn, setVoiceOn] = useState(() => localStorage.getItem('ss.voice') === '1');
   // P4 AI 对手盘排行榜（完全本地：策略 + 随机森林，零外部 API）
@@ -28,14 +31,15 @@ export function AIAssistant() {
   useEffect(() => {
     let alive = true;
     const load = () => {
-      marketApi.aiOpponents().then((list) => {
-        if (alive && Array.isArray(list)) setOpponents(list);
+      marketApi.aiOpponents(market).then((list) => {
+        if (alive && Array.isArray(list)) setOpponents(list.filter(row => row.market === market));
       }).catch(() => {});
     };
+    setOpponents([]);
     load();
     const t = setInterval(load, 20000);
     return () => { alive = false; clearInterval(t); };
-  }, []);
+  }, [market]);
 
   const price = prices[selectedSymbol];
   const stock = stocks.find((s: any) => s.symbol === selectedSymbol);
@@ -145,10 +149,10 @@ export function AIAssistant() {
               </span>
             )}
           </div>
-          {opponents.slice(0, 5).map((o, i) => (
+          {opponents.map((o, i) => (
             <div key={o.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, padding: '2px 0' }}>
               <span>
-                #{i + 1} {o.name}
+                #{i + 1} <AiPortfolioLink name={o.name} onClick={()=>setSelected({kind:'opponent',id:o.id,name:o.name,market})}/>
                 <span style={{ color: 'var(--text-muted)', marginLeft: 6, fontSize: 10 }}>{o.strategyName}</span>
                 {adaptiveLabel(o.adaptive) && (
                   <span
@@ -178,6 +182,7 @@ export function AIAssistant() {
           )}
         </div>
       )}
+      {selected?.market===market && <AiPortfolioDialog key={market+selected.id} selection={selected} onClose={()=>setSelected(null)}/>}
     </CollapsibleCard>
   );
 }

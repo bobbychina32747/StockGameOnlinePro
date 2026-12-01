@@ -4,6 +4,28 @@ import { active } from '../../packages/engine/matching';
 import { marginRatio, reservedCash } from '../../packages/engine/settlement';
 import { aggregate, baselineHistory } from '../../packages/engine/history';
 import { performance } from '../../packages/engine/analytics';
+import type { AiPortfolio } from '../../packages/protocol/ai-portfolio';
+
+export function sandboxAiPortfolio(world: World, market: MarketId, id: string): AiPortfolio | null {
+  const bot = world.accounts[id];
+  if (bot?.actor !== 'ai' || bot.market !== market) return null;
+  const total = equity(world, bot);
+  const weight = (value: number) => total > 0 ? value / total : null;
+  const holdings: AiPortfolio['holdings'] = [];
+  for (const position of Object.values(bot.positions)) {
+    const {symbol} = position;
+    const instrument = world.instruments[symbol];
+    for (const quantity of [longQuantity(position), -position.shortQuantity]) {
+      if (!quantity) continue;
+      const value = quantity * world.quotes[symbol].price;
+      holdings.push({symbol, name:instrument.name, code:instrument.code, quantity, marketValue:value/100, weight:weight(value), estimated:false});
+    }
+  }
+  holdings.sort((a,b) => Math.abs(b.marketValue!) - Math.abs(a.marketValue!) || a.symbol.localeCompare(b.symbol));
+  const nav = world.markets[market].fundNav;
+  return {market, cash:bot.cash/100, equity:total/100, cashWeight:weight(bot.cash), debt:bot.debt/100,
+    collateral:bot.collateral/100, fundsValue:(bot.funds.money*nav.money + bot.funds.etf*nav.etf)/1000000, holdings};
+}
 export function snapshot(world: World, owner: string, realm?:MarketId): unknown {
   const accounts=Object.fromEntries(MARKETS.map(market=>{
     const held=world.accounts[accountId(owner,market)];if(!held||(realm&&market!==realm)) return [market,null];

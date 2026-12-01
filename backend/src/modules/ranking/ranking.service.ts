@@ -6,6 +6,7 @@ import { Account } from '../../infrastructure/database/entities/account.entity';
 import { DailySnapshot } from '../../infrastructure/database/entities/daily-snapshot.entity';
 import { RiskManagerService } from '../../core/risk-manager/risk-manager.service';
 import { computeLiveEquity } from '../../common/live-equity';
+import { publicBotIdentity } from '../../common/public-bot';
 
 // 榜单缓存条目（内部保留 userId 供 getUserRank 查询，对外输出时在 getRankings 中剔除）
 interface RankingEntry {
@@ -103,7 +104,7 @@ export class RankingService {
     }
 
     // 三服务器排行：market=ALL 跨服总榜；CN/HK/US 服内榜
-    getRankings(limit: number = 20, sort: string = 'totalReturn', market: string = 'ALL') {
+    getRankings(limit: number = 20, sort: string = 'totalReturn', market: string = 'ALL', botsOnly = false) {
         // sort: totalReturn(总收益) | dayReturn(今日) | equity(总资产)
         // SECURITY(F): limit 钳制到 1..50，非法值回退 20
         const n = Math.min(Math.max(Number(limit) || 20, 1), 50);
@@ -111,9 +112,7 @@ export class RankingService {
         // sort=equity 退化成 cache 原顺序（= 总收益率序）。本行 key 与真实字段对齐；dayReturn/totalReturn 分支不变。
         // 稳定性：Array#sort 自 V8 7.0 起稳定 → 同值保持 cache 内原次序（cache 按 totalReturn 降序生成），与改前一致
         const key = sort === 'dayReturn' ? 'dayReturn' : sort === 'equity' ? 'totalEquity' : 'totalReturn';
-        const list = market && market !== 'ALL'
-            ? this.cache.filter((e) => e.market === market)
-            : this.cache;
+        const list = this.cache.filter(e => (!botsOnly || e.isBot) && (!market || market === 'ALL' || e.market === market));
         // SECURITY(F): 输出剔除 userId，并对 username 脱敏（保留前 2 个字符，其余用 *）
         const maskUsername = (name: string): string => {
             const chars = Array.from(name || '未知');
@@ -122,13 +121,6 @@ export class RankingService {
         // Phase G-2: 机器人用**展示名**（去掉 bot_ 前缀，如 bot_alpha → Alpha）且不脱敏——
         // 脱敏是给真人隐私用的，机器人没有隐私；显示"Alpha/Beta 在榜上"才看得出是在和人机同台竞技。
         // 真人的展示名仍走 maskUsername（口径与改动前完全一致）。
-        const displayName = (e: RankingEntry): string => {
-            if (!e.isBot)
-                return maskUsername(e.username);
-            const raw = String(e.username || '').replace(/^bot_/, '');
-            const name = raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : e.username;
-            return name;
-        };
         // 注：rank 仍是 cache 生成时的总收益率位次（不随 sort 重算）→ 按 equity/dayReturn 排序时，
         // 榜单先后与 rank 数字可能不一致（前端奖牌按 rank 渲染）；属既有语义，本次只修排序 key，rank 一致性问题另议
         return [...list]
@@ -137,7 +129,7 @@ export class RankingService {
             .map((e) => ({
             market: e.market,
             tier: e.tier,
-            username: displayName(e),
+            ...(e.isBot ? publicBotIdentity(e.username) : { username: maskUsername(e.username) }),
             isBot: e.isBot,
             totalEquity: e.totalEquity,
             totalReturn: e.totalReturn,

@@ -1,7 +1,8 @@
-import { BadRequestException, Body, Controller, Get, Post, Query, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Post, Query, ServiceUnavailableException, UseGuards } from '@nestjs/common';
 import { resolve } from 'node:path';
 
 import { MarketService } from './market.service';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 
 @Controller('market')
 export class MarketController {
@@ -33,8 +34,14 @@ export class MarketController {
     }
 
     @Get('ai-opponents')
-    getAiOpponents() {
-        return this.marketService.getAiOpponents();
+    getAiOpponents(@Query('market') market?: string) {
+        return this.marketService.getAiOpponents(market);
+    }
+
+    @Get('ai-portfolio')
+    @UseGuards(JwtAuthGuard)
+    getAiPortfolio(@Query('market') market: string, @Query('kind') kind: string, @Query('id') id: string) {
+        return this.marketService.getAiPortfolio(market, kind, id);
     }
 
     @Get('flow-signals')

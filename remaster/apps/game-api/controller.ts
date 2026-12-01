@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, Post, Query, Req, Res, UnauthorizedException, BadRequestException, ServiceUnavailableException, HttpCode } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Param, Post, Query, Req, Res, UnauthorizedException, BadRequestException, NotFoundException, ServiceUnavailableException, HttpCode } from '@nestjs/common';
 import { GameService } from './service';
 import { AuthBridge, tokenFrom } from './auth';
 import { commandKey, marketId, parseCommand } from '../../packages/protocol/commands';
@@ -6,7 +6,7 @@ import { RuleError } from '../../packages/domain/types';
 import { account, accountId, sellable } from '../../packages/engine/world';
 import { cloneWorld, active, placeOrder, tradable } from '../../packages/engine/matching';
 import { fees } from '../../packages/domain/money';
-import { history, ranking, snapshot } from './read-model';
+import { history, ranking, sandboxAiPortfolio, snapshot } from './read-model';
 import { backtest } from '../../packages/engine/backtest';
 @Controller('v2')
 export class GameController {
@@ -81,6 +81,13 @@ export class GameController {
     return `${name}=${token}; Path=${path}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${process.env.REMASTER_COOKIE_SECURE==='true'?'; Secure':''}`;
   }
   @Get('state') async state(@Req() request:any) {const player=await this.auth.authenticate(tokenFrom(request));return snapshot(this.game.world,player.owner,player.market);}
+  @Get('ai-portfolio')
+  async aiPortfolio(@Query('kind') kind:string, @Query('id') id:string, @Req() request:any) {
+    const player = await this.auth.authenticate(tokenFrom(request));
+    const portfolio = kind === 'opponent' && sandboxAiPortfolio(this.game.world, player.market, id);
+    if (!portfolio) throw new NotFoundException('AI 不存在');
+    return portfolio;
+  }
   @Post('commands') async command(@Body() body:any,@Req() request:any) {
     this.auth.assertOrigin(request.headers.origin);const player=await this.auth.authenticate(tokenFrom(request));
     try {const command=parseCommand(body,player.owner);if(command.kind==='transfer'||('market'in command&&command.market!==player.market)) throw new RuleError('REALM_LOCKED','角色区服不可切换，区服之间不可划转');const key=commandKey(request.headers['idempotency-key']);return await this.game.execute(command,key);} catch(error) {if(error instanceof RuleError) throw new BadRequestException({success:false,code:error.code,error:error.message});throw error;}

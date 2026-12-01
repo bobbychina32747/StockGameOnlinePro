@@ -18,6 +18,10 @@ func (server *Server) readRoute(req *http.Request, session *Session, path string
 		return server.up.call(ctx, "GET", "/api/account/work?mode="+market, token, "", "", nil)
 	case path == "stock-tips":
 		return server.up.call(ctx, "GET", "/api/market/stock-tips?mode="+market, token, "", "", nil)
+	case path == "ai-portfolio":
+		return server.aiPortfolio(ctx, token, market, req.URL.Query())
+	case path == "bot-rankings":
+		return server.botRankings(ctx, token, market)
 	case strings.HasPrefix(path, "commands/"):
 		return server.ledger.result(session.Principal.Owner, strings.TrimPrefix(path, "commands/"))
 	case strings.HasPrefix(path, "history/"):
@@ -55,6 +59,35 @@ func (server *Server) readRoute(req *http.Request, session *Session, path string
 	}
 	return nil, errorf(404, "接口不存在")
 }
+
+// aiPortfolio forwards a single AI trader lookup for the session's market and
+// returns the upstream payload unchanged so currency units stay intact.
+func (server *Server) aiPortfolio(ctx context.Context, token, market string, query url.Values) (any, error) {
+	kind, id := query.Get("kind"), query.Get("id")
+	if !member(kind, "opponent", "bot") || strings.TrimSpace(id) == "" || len(id) > 80 {
+		return nil, errorf(400, "AI 交易员无效")
+	}
+	forward := url.Values{"kind": {kind}, "id": {id}, "market": {market}}
+	return server.up.call(ctx, "GET", "/api/market/ai-portfolio?"+forward.Encode(), token, "", "", nil)
+}
+
+// botRankings keeps only the session market's bots from the shared ranking feed.
+func (server *Server) botRankings(ctx context.Context, token, market string) (any, error) {
+	query := url.Values{"market": {market}, "botsOnly": {"true"}, "limit": {"50"}}
+	value, err := server.up.call(ctx, "GET", "/api/ranking?"+query.Encode(), token, "", "", nil)
+	if err != nil {
+		return nil, err
+	}
+	rows := []any{}
+	for _, item := range list(value) {
+		row := obj(item)
+		if row["market"] == market && truth(row["isBot"]) {
+			rows = append(rows, item)
+		}
+	}
+	return rows, nil
+}
+
 func (server *Server) book(ctx context.Context, session *Session, symbol string) (any, error) {
 	if _, err := server.ledger.stock(ctx, session, symbol); err != nil {
 		return nil, err

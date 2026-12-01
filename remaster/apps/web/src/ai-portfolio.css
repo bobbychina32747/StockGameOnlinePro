@@ -1,0 +1,16 @@
+.portfolio-link { padding: 2px 0; border: 0; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+.portfolio-link span { color: var(--amber); font-size: 0.85em; white-space: nowrap; }
+.portfolio-link:hover { text-decoration: underline; }
+.ai-portfolio-dialog { width: min(38rem, calc(100% - 1.5rem)); max-height: 80vh; overflow: auto; box-sizing: border-box; padding: clamp(12px, 3vw, 22px); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.ai-portfolio-dialog::backdrop { background: rgb(0 0 0 / 58%); }
+.ai-portfolio-dialog header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.ai-portfolio-dialog h2 { margin: 0; font-size: 1.2rem; }
+.ai-portfolio-dialog small, .ai-portfolio-dialog dt { color: var(--muted); }
+.ai-portfolio-dialog .allocation-totals { display: flex; flex-wrap: wrap; gap: 10px 30px; margin: 16px 0; }
+.ai-portfolio-dialog dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ai-portfolio-dialog dd small { font-weight: normal; }
+.ai-portfolio-dialog .table-scroll { overflow-x: auto; }
+.ai-portfolio-dialog table { width: 100%; min-width: 0; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.ai-portfolio-dialog th, .ai-portfolio-dialog td { padding: 7px 4px; text-align: right; white-space: nowrap; }
+.ai-portfolio-dialog th:first-child { text-align: left; white-space: normal; }
+.ai-portfolio-dialog th small { display: block; font-weight: normal; }

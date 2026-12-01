@@ -1,8 +1,9 @@
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { DebugModeService } from '../../common/debug-mode/debug-mode.service';
 import { MarketDataService } from '../../core/market-data/market-data.service';
+import { aiPortfolio } from '../../core/market-data/ai-portfolio';
 import { TradingEngineService } from '../../core/trading-engine/trading-engine.service';
 import { RiskManagerService } from '../../core/risk-manager/risk-manager.service';
 import { runBacktest } from '../../core/backtest/backtest-engine';
@@ -819,13 +820,36 @@ export class MarketService {
     }
 
     // P4 AI 对手盘：三服务器合并排名（完全本地策略，零外部 API）
-    getAiOpponents() {
+    getAiOpponents(market?: string) {
         const all = [];
         for (const [index, md] of [this.marketData, this.marketDataHK, this.marketDataUS].entries()) {
-            if (md)
+            if (md && (!market || market === ['CN', 'HK', 'US'][index]))
                 all.push(...(md.getAiOpponents() || []).map(row => ({ ...row, market: ['CN', 'HK', 'US'][index] })));
         }
         return all.sort((a, b) => b.pnlPct - a.pnlPct);
+    }
+
+    async getAiPortfolio(market: string, kind: string, id: string) {
+        if (market !== 'CN' && market !== 'HK' && market !== 'US') throw new BadRequestException('区服无效');
+        if ((kind !== 'opponent' && kind !== 'bot') || typeof id !== 'string' || !id.trim() || id.length > 80) {
+            throw new BadRequestException('AI 选择无效');
+        }
+        const engine = { CN: this.marketData, HK: this.marketDataHK, US: this.marketDataUS }[market];
+        if (!engine) throw new ServiceUnavailableException('行情尚未就绪');
+        if (kind === 'opponent') {
+            const portfolio = engine.opponentPortfolio(id);
+            if (!portfolio) throw new NotFoundException('AI 不存在');
+            return portfolio;
+        }
+        const account = await this.botPlayers?.findBotAccount(id, market);
+        if (!account) throw new NotFoundException('AI 不存在');
+        const positions = account.positions.flatMap(pos => [
+            { symbol: pos.symbol, quantity: Number(pos.longQty) },
+            { symbol: pos.symbol, quantity: -Number(pos.shortQty) },
+        ]);
+        const prices = this.riskManager?.getCurrentPrices();
+        return aiPortfolio(market, Number(account.cash), Number(account.shortCollateral), Number(account.borrowed),
+            positions, symbol => ({ ...engine.portfolioQuote(symbol), price: prices?.[symbol] }));
     }
 
     // P4 订单流信号：OFI + 机构/游资大单净流入（按股票所属市场路由）

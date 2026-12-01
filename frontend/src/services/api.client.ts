@@ -2,6 +2,11 @@ import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import { siteAuthApi, GameSession } from './site-auth';
 import { tokenAlgorithm } from './token-kind';
 
+export interface AiPortfolio {
+  market:string; cash:number; cashWeight:number|null; equity:number|null; debt:number; collateral:number;
+  holdings:Array<{symbol:string;code:string;name:string;quantity:number;marketValue:number|null;weight:number|null;estimated:boolean}>;
+}
+
 const API_BASE = '/api';
 
 const api = axios.create({
@@ -133,7 +138,9 @@ export const marketApi = {
   indices: () => api.get('/market/indices').then((r) => r.data),
   state: () => api.get('/market/state').then((r) => r.data),
   reports: (symbol?: string) => api.get(`/market/reports${symbol ? '?symbol=' + symbol : ''}`).then((r) => r.data),
-  aiOpponents: () => api.get('/market/ai-opponents').then((r) => r.data),
+  aiOpponents: (market?: string) => api.get('/market/ai-opponents', { params:{market} }).then((r) => r.data),
+  aiPortfolio: (market:string,kind:'bot'|'opponent',id:string,signal:AbortSignal) =>
+    api.get<AiPortfolio>('/market/ai-portfolio', { params:{market,kind,id}, signal }).then(r=>r.data),
   flowSignals: (symbol: string) => api.get(`/market/flow-signals?symbol=${symbol}`).then((r) => r.data),
   backtest: (params: any) => api.get('/market/backtest', { params }).then((r) => r.data),
   klines: (symbol: string, timeframe: string) =>
@@ -151,7 +158,8 @@ export const adminApi = {
 
 // ─── Ranking ───
 export const rankingApi = {
-  get: (limit = 20, sort?: string, market?: string) => api.get(`/ranking?limit=${limit}&sort=${sort || 'totalReturn'}&market=${market || 'ALL'}`).then((r) => r.data),
+  get: (limit = 20, sort?: string, market?: string, botsOnly = false) =>
+    api.get('/ranking', {params:{limit,sort:sort || 'totalReturn',market:market || 'ALL',botsOnly}}).then(r=>r.data),
 };
 
 // ─── Fund ───
