@@ -4,15 +4,20 @@ import { base } from './base';
 import { useSyncExternalStore } from 'react';
 import { Snapshot } from '../../../packages/protocol/snapshot';
 export interface Principal {owner:string;name:string;market:MarketId;mode:'sandbox'|'site'|'game';token?:string;rememberMe?:boolean}
-export interface Session {phase:'loading'|'login'|'ready'|'offline';principal:Principal|null;snapshot:Snapshot|null;connection:'connecting'|'live'|'stale'|'offline';error:string|null;lastReceived:number;config:{sandbox:boolean;unified?:boolean;transport?:'sse'|'socket.io'}|null}
+export interface Session {phase:'loading'|'login'|'ready'|'offline'|'unavailable';principal:Principal|null;snapshot:Snapshot|null;connection:'connecting'|'live'|'stale'|'offline';error:string|null;lastReceived:number;config:{sandbox:boolean;unified?:boolean;transport?:'sse'|'socket.io'}|null}
 export function isSessionFresh(session:Pick<Session,'connection'|'lastReceived'>,now=Date.now()):boolean{return session.connection==='live'&&session.lastReceived>0&&now-session.lastReceived<=15000;}
-class ApiError extends Error {constructor(message:string,readonly status:number){super(message);}}
+export class ApiError extends Error {constructor(message:string,readonly status:number){super(message);}}
 class RuleRejected extends Error {}
 let bearer='';
 export async function request<T=any>(path:string,body?:unknown,extraHeaders:Record<string,string>={},signal?:AbortSignal):Promise<T> {
   const timeout=AbortSignal.timeout(10000);
   const response=await fetch(base+'api/v2'+path,{method:body===undefined?'GET':'POST',credentials:'include',headers:{'X-Game-Realm':state.principal?.market??sessionStorage.getItem('rgp.realm')??localStorage.getItem('rgp.remembered-realm')??'CN',...(body===undefined?{}:{'Content-Type':'application/json'}),...(bearer?{Authorization:'Bearer '+bearer}:{}),...extraHeaders},body:body===undefined?undefined:JSON.stringify(body),signal:signal?AbortSignal.any([signal,timeout]):timeout});
-  const result=await response.json().catch(()=>({}));if(!response.ok) throw new ApiError(result.error??(typeof result.message==='string'?result.message:'请求失败'),response.status);return result;
+  const result = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = [result?.message, result?.error].find(value => typeof value === 'string' && value.trim());
+    throw new ApiError(detail || '请求失败', response.status);
+  }
+  return result;
 }
 let state:Session={phase:'loading',principal:null,snapshot:null,connection:'connecting',error:null,lastReceived:0,config:null};
 const listeners=new Set<()=>void>();let socket:Socket|null=null;let stream:EventSource|null=null;let booting:Promise<void>|null=null;let poll:ReturnType<typeof setInterval>|null=null;let renew:ReturnType<typeof setInterval>|null=null;let generation=0;let pending=new Map<string,{key:string;body:unknown}>();let detachWake=()=>{};
@@ -41,10 +46,41 @@ function connect(principal:Principal){
   if(typeof window!=='undefined'){window.addEventListener('online',wake);document.addEventListener('visibilitychange',wake);detachWake=()=>{window.removeEventListener('online',wake);document.removeEventListener('visibilitychange',wake);};}
 
 }
-export function boot():Promise<void>{if(booting)return booting;booting=(async()=>{try {const [configured,authenticated]=await Promise.allSettled([request('/config'),request<Principal>('/auth/session')]);if(configured.status==='rejected')throw configured.reason;update({config:configured.value});if(authenticated.status==='rejected')throw authenticated.reason;connect(authenticated.value);}catch(error){if(error instanceof ApiError&&error.status===401)update({phase:'login',connection:'offline'});else{const cached=await readPublicCache();update({phase:cached?'offline':'login',snapshot:cached,connection:'offline',error:'连接暂不可用，恢复后重试'});}}})();return booting;}
+export function boot(): Promise<void> {
+  if (booting) return booting;
+  const current = generation;
+  update({phase:'loading', error:null});
+  booting = (async () => {
+    const [config, session] = await Promise.allSettled([request('/config'), request<Principal>('/auth/session')]);
+    if (current !== generation) return;
+    if (config.status === 'fulfilled') {
+      update({config:config.value});
+      if (session.status === 'fulfilled') { connect(session.value); return; }
+      if (session.reason instanceof ApiError && session.reason.status === 401) {
+        update({phase:'login', snapshot:null, principal:null, connection:'offline'});
+        return;
+      }
+    }
+    const cached = await readPublicCache();
+    if (current === generation) update({phase:cached ? 'offline' : 'unavailable', snapshot:cached, connection:'offline'});
+  })().finally(() => { booting = null; });
+  return booting;
+}
+
+export interface SiteStatus { needsAccountSetup:boolean; name?:string }
+export function checkSiteStatus(signal: AbortSignal) {
+  return request<SiteStatus>('/auth/site-status', {}, {}, signal);
+}
 export async function loginDemo(name:string,market:MarketId){const principal=await request<Principal>('/auth/demo',{name,market});connect(principal);}
 export async function gameCredentials(username:string,password:string,market:MarketId,register=false,rememberMe=false){bearer='';const principal=await request<Principal>('/auth/'+(register?'register':'login'),{username,password,market,rememberMe});connect(principal);}
-export async function siteSession(create=false,createRemaster=false,market:MarketId='CN',rememberMe=false){bearer='';const result=await request('/auth/site-session',{create,createRemaster,market,rememberMe});if(result.needsAccountSetup||result.needsRemasterAccount)return result;connect(result);return result;}
+type SiteEntry = Principal | {needsAccountSetup:true} | {needsRemasterAccount:true;mayLinkGameAccount?:boolean};
+export async function siteSession(create=false,createRemaster=false,market:MarketId='CN',rememberMe=false):Promise<SiteEntry>{
+  bearer='';
+  const result=await request<SiteEntry>('/auth/site-session',{create,createRemaster,market,rememberMe});
+  if ('needsAccountSetup' in result || 'needsRemasterAccount' in result) return result;
+  connect(result);
+  return result;
+}
 export async function siteLink(username:string,password:string){return request('/auth/site-link',{username,password});}
 export async function logout(remote=true){
   const owner=state.principal?.owner;const current=++generation;

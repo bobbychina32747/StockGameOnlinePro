@@ -5,11 +5,23 @@ import { MarketId, MARKETS } from '../../packages/domain/types';
 export interface Principal {owner:string;name:string;market:MarketId;token?:string;mode:'sandbox'|'site'|'game';rememberMe?:boolean}
 export interface AuthConfig {sandbox:boolean;identityBaseUrl:string;siteIdentityBaseUrl?:string;origin:string;allowedOrigins:string[]}
 export class AuthBridge {
-  resolveOwner:(subject:string,market:MarketId,gameSubject?:string)=>string=(subject,market)=>subject+':'+market;
+  resolveOwner:(subject:string,market:MarketId,gameSubject?:string,persist?:boolean)=>string=(subject,market)=>subject+':'+market;
   private demos=new Map<string,{principal:Principal;expires:number}>();
   private siteSessions=new Map<string,{principal:Principal;siteToken:string;expires:number}>();
   private gameSessions=new Map<string,{principal:Principal;gameToken:string;expires:number}>();
   constructor(readonly config:AuthConfig, private readonly remembered?:RoleSessions) {}
+  async siteStatus(cookie: string): Promise<{needsAccountSetup:boolean;name?:string}> {
+    const sid = cookie.split(';').map(part => part.trim()).find(part => part.startsWith('sid='));
+    if (!sid || sid === 'sid=') throw new UnauthorizedException('请先登录站点账号');
+    const linked = await this.request('/api/auth/site-session', {create:false}, sid);
+    const needsAccountSetup = linked?.needsAccountSetup === true;
+    const user = needsAccountSetup ? linked.identity : linked?.user;
+    if (!needsAccountSetup && (typeof user?.id !== 'string' || !user.id || typeof linked?.token !== 'string' || !linked.token)) {
+      throw new ServiceUnavailableException('游戏账号服务响应无效，请稍后重试');
+    }
+    const status = {needsAccountSetup};
+    return typeof user?.username === 'string' && user.username ? {...status,name:user.username} : status;
+  }
   assertOrigin(origin?: string): void {if(origin&&!this.config.allowedOrigins.includes(origin)) throw new UnauthorizedException('请求来源不受信任');}
   createDemo(name: string,market:MarketId='CN'): {token:string;principal:Principal} {
     if(!this.config.sandbox) throw new UnauthorizedException('当前环境未开放沙盒账号');
@@ -41,10 +53,24 @@ export class AuthBridge {
     await this.verifySiteToken(session.siteToken);return session.principal;
   }
   async createSiteSession(siteToken:string,market:MarketId,name:string,gameSubject?:string,rememberMe=false):Promise<{token:string;principal:Principal}> {
+    const role = await this.prepareSiteRole(siteToken,market,name,gameSubject,rememberMe);
+    return role.enter();
+  }
+  async prepareSiteRole(siteToken:string,market:MarketId,name:string,gameSubject?:string,rememberMe=false) {
     if(!MARKETS.includes(market)) throw new UnauthorizedException('请选择有效区服');
-    const claims=await this.verifySiteToken(siteToken);const token=randomBytes(32).toString('base64url');
-    const principal:Principal={owner:this.resolveOwner('site:'+claims.sub,market,gameSubject),name,market,mode:'site',rememberMe};
-    const entry={principal,siteToken,expires:Date.now()+(rememberMe?REMEMBER_SECONDS:86400)*1000};this.siteSessions.set(token,entry);if(rememberMe)this.remembered?.save(token,entry,entry.expires);return {token,principal};
+    const claims = await this.verifySiteToken(siteToken);
+    const subject = 'site:' + claims.sub;
+    return {
+      owner:this.resolveOwner(subject,market,gameSubject,false),
+      enter:() => {
+        const token = randomBytes(32).toString('base64url');
+        const principal:Principal = {owner:this.resolveOwner(subject,market,gameSubject),name,market,mode:'site',rememberMe};
+        const entry = {principal,siteToken,expires:Date.now()+(rememberMe?REMEMBER_SECONDS:86400)*1000};
+        if (rememberMe) this.remembered?.save(token,entry,entry.expires);
+        this.siteSessions.set(token,entry);
+        return {token,principal};
+      },
+    };
   }
   async createGameSession(gameToken:string,market:MarketId,rememberMe=false):Promise<{token:string;principal:Principal}> {
     if(!MARKETS.includes(market)||typeof gameToken!=='string'||gameToken.length>8192) throw new UnauthorizedException('游戏会话无效');

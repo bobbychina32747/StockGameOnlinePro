@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { Account } from '../../infrastructure/database/entities/account.entity';
+import { AccountWorkShift } from '../../infrastructure/database/entities/account-work-shift.entity';
 import { Position } from '../../infrastructure/database/entities/position.entity';
 import { Transaction } from '../../infrastructure/database/entities/transaction.entity';
 
@@ -18,11 +19,12 @@ import { SeasonModule } from '../season/season.module';
 
 import { AccountController } from './account.controller';
 import { AccountService } from './account.service';
+import { WorkService } from './work.service';
 
 @Module({
-    imports: [TypeOrmModule.forFeature([Account, Position, Transaction, FundHolding, Order, ResetAuditLog, Achievement]), SeasonModule],
+    imports: [TypeOrmModule.forFeature([Account, AccountWorkShift, Position, Transaction, FundHolding, Order, ResetAuditLog, Achievement]), SeasonModule],
     controllers: [AccountController],
-    providers: [AccountService],
+    providers: [AccountService, WorkService],
     exports: [AccountService],
 })
 export class AccountModule {}

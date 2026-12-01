@@ -78,3 +78,11 @@ html,body,#root{height:100%;overflow:hidden;overscroll-behavior:none}
   .ticket-summary { max-height: 16vh; overflow: auto; }
   .ticket-review .ticket-footnote { margin-block: 4px; }
 }
+@media (min-width: 820px) {
+  .stock-tip-panel .form-grid {
+    grid-template-columns: minmax(150px, 15rem) minmax(180px, 20rem) minmax(100px, 8rem) auto;
+    align-items: end;
+    justify-content: start;
+  }
+  .stock-tip-panel .form-grid > button { margin: 0; }
+}

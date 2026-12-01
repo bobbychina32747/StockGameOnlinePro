@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Param, Query, Req, Res, Inject, BadRequestException } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Query, Req, Res, Inject, BadRequestException, HttpCode } from '@nestjs/common';
 import { AuthBridge, tokenFrom, Principal } from './auth';
 import { UnifiedLedger, cents } from './unified-ledger';
 import { marketId } from '../../packages/protocol/commands';
@@ -29,6 +29,11 @@ export class UnifiedController {
     if(!result.token)throw new BadRequestException(result.error??'注册失败');
     return this.session(await this.auth.createGameSession(result.token,market,body.rememberMe===true),response);
   }
+  @Post('auth/site-status') @HttpCode(200)
+  async siteStatus(@Req() request:any) {
+    this.auth.assertOrigin(request.headers.origin);
+    return this.auth.siteStatus(String(request.headers.cookie ?? ''));
+  }
   @Post('auth/site-session') async site(@Body() body:any,@Req() request:any,@Res({passthrough:true}) response:any){
     this.auth.assertOrigin(request.headers.origin);const market=this.realm(body?.market);
     if(body?.rememberMe!==undefined&&typeof body.rememberMe!=='boolean')throw new BadRequestException('记住我选项无效');const cookie=String(request.headers.cookie??'');
@@ -47,6 +52,14 @@ export class UnifiedController {
     response.setHeader('Set-Cookie',`rgp-role-${market}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${process.env.REMASTER_COOKIE_SECURE==='true'?'; Secure':''}`);return {success:true};
   }
   @Get('state') async state(@Req() request:any){const {token,p}=await this.player(request);return this.ledger.snapshot(token,p);}
+  @Get('work') async work(@Req() request:any) {
+    const {token,p} = await this.player(request);
+    return this.auth.forward(token, '/api/account/work?mode=' + p.market);
+  }
+  @Get('stock-tips') async stockTips(@Req() request:any) {
+    const {token,p} = await this.player(request);
+    return this.auth.forward(token, '/api/market/stock-tips?mode=' + p.market);
+  }
   @Post('commands') async command(@Body() body:any,@Req() request:any){this.auth.assertOrigin(request.headers.origin);const {token,p}=await this.player(request);return this.ledger.command(token,p,body,request.headers['idempotency-key']);}
   @Get('commands/:key') async result(@Param('key') key:string,@Req() request:any){const {p}=await this.player(request);return this.ledger.result(p.owner,key);}
   @Post('orders/estimate') async estimate(@Body() body:any,@Req() request:any){const {token,p}=await this.player(request);return this.ledger.estimate(token,p,body);}

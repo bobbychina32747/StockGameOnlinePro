@@ -19,8 +19,8 @@ function exportGameDatabase(sourceFile, outputFile) {
         input.exec('BEGIN');
         const definitions = GAME_TABLES.flatMap(name => {
             const row = input.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get(name);
-            // Runtime state is absent only in a database that has never saved a snapshot.
-            if (!row && name === 'market_runtime_state') return [];
+            // Older exports can predate the first runtime snapshot or the work-shift feature.
+            if (!row && (name === 'market_runtime_state' || name === 'account_work_shifts' || name === 'game_stock_tips')) return [];
             if (!row?.sql) throw Error('Missing game table: ' + name);
             if (input.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name=?").get(name)) throw Error('Review game triggers before exporting: ' + name);
             return [{ name, sql: row.sql }];

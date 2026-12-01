@@ -25,6 +25,7 @@ export function useWebSocket() {
 
     socket.on('news', (data: any) => {
       if (!data || !data.title) return;
+      if (data.storyId && data.market !== useUIStore.getState().marketMode) return;
       addNotification(`📰 ${data.title}`, 'info');
       useUIStore.getState().addNotice({ type: 'news', title: data.type === 'insider' ? '⚠️ 内幕消息' : data.type === 'night' ? '🌙 隔夜事件' : '📰 新闻', desc: data.title });
       if (data.title) {

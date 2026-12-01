@@ -20,6 +20,7 @@ export const en: Record<I18nKey, string> = {
     'layout.settings': 'Settings',
     'layout.theme.toggle': 'Toggle theme',
     'layout.logout': 'Sign out of site',
+    'layout.logout.game': 'Sign out of game',
 
     // ─── Top-bar ticker (short names of the demo symbols) ───
     'ticker.t1': 'Xinlan',

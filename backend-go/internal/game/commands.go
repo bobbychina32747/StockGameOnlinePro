@@ -76,6 +76,16 @@ func (ledger *Ledger) routeCommand(ctx context.Context, session *Session, body o
 			return "", "", nil, errorf(400, "杠杆必须为1–3")
 		}
 		return "/api/account/leverage" + mode, "POST", object{"leverage": leverage}, nil
+	case "work":
+		if !member(str(body["action"]), "start", "collect") {
+			return "", "", nil, errorf(400, "工作操作无效")
+		}
+		return "/api/account/work" + mode, "POST", object{"action": body["action"]}, nil
+	case "stock-tip":
+		if !member(str(body["stance"]), "bullish", "bearish", "neutral") || str(body["recipient"]) == "" || str(body["symbol"]) == "" {
+			return "", "", nil, errorf(400, "请填写收件人、股票和观点")
+		}
+		return "/api/market/stock-tips" + mode, "POST", object{"symbol": body["symbol"], "recipient": body["recipient"], "stance": body["stance"], "requestId": key}, nil
 	case "reset":
 		return "/api/account/reset" + mode, "POST", object{"preset": "散户"}, nil
 	case "season":

@@ -99,6 +99,40 @@ test('startup requests session and configuration concurrently',async()=>{
  await boot;await flush();assert.equal(f.transport.useSession().connection,'live');
 });
 
+test('a temporary session lookup failure offers recovery and a retry restores the same role', async () => {
+ const settings={session:deferred()};
+ const f=transportFixture(settings);
+ settings.session.resolve({ok:false,status:503,json:async()=>({error:'Temporary failure'})});
+ await f.transport.boot();
+ assert.equal(f.transport.useSession().phase,'unavailable');
+ assert.equal(f.streams.length,0);
+ settings.session=deferred();
+ settings.session.resolve(f.response(profile));
+ await f.transport.boot();
+ assert.equal(f.transport.useSession().principal.owner,profile.owner);
+ assert.equal(f.transport.useSession().phase,'ready');
+ assert.equal(f.streams.length,1);
+});
+
+test('a rejected role session opens the account form without entering a realm', async () => {
+ const settings={session:deferred()};
+ const f=transportFixture(settings);
+ settings.session.resolve({ok:false,status:401,json:async()=>({})});
+ await f.transport.boot();
+ assert.equal(f.transport.useSession().phase,'login');
+ assert.equal(f.transport.useSession().principal,null);
+ assert.equal(f.streams.length,0);
+ assert.equal(f.calls.length,2);
+});
+
+test('account errors show the specific reason from each adapter', async () => {
+ const {transport} = transportFixture({state:()=>Promise.resolve({ok:false,status:401,json:async()=>body})});
+ let body = {message:'账号或密码不正确',error:'Unauthorized'};
+ await assert.rejects(transport.request('/state'), {message:body.message,status:401});
+ body = {error:'请求被拒绝'};
+ await assert.rejects(transport.request('/state'), {message:body.error});
+});
+
 test('candle memory cache is immediate, bounded, and survives unavailable IndexedDB',async()=>{
  const f=transportFixture();const bars=Array.from({length:700},(_,i)=>({time:i,close:10}));
  const saving=f.transport.cacheCandles('HK:H1:day:false',bars);

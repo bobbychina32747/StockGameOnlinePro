@@ -21,15 +21,16 @@ export async function createApplication(options:{port?:number;database?:string;s
   if(origins.some(origin=>new URL(origin).origin!==origin)) throw new Error('Allowed origins must be exact HTTP(S) origins');
   const authSandbox=options.authSandbox??(process.env.REMASTER_AUTH_MODE==='site'?false:sandbox);
   const auth=new AuthBridge({sandbox:authSandbox,identityBaseUrl:options.identityBaseUrl??process.env.REMASTER_IDENTITY_URL??'http://127.0.0.1:8000',siteIdentityBaseUrl:options.siteIdentityBaseUrl??process.env.REMASTER_SITE_IDENTITY_URL,origin:process.env.REMASTER_SITE_ORIGIN??'https://game.bobbycn.cc',allowedOrigins:origins});
-  auth.resolveOwner=(subject,market,gameSubject)=>{
+  auth.resolveOwner=(subject,market,gameSubject,persist=true)=>{
     const subjects=[...new Set([subject,...(gameSubject?[gameSubject]:[])])];
     return repository.db.transaction(()=>{
       const rows=subjects.map(key=>repository.db.prepare('SELECT owner FROM role_owners WHERE subject=? AND market=?').get(key,market));
-      const existingOwners=[...rows.filter(Boolean).map(row=>row.owner),...subjects.map(key=>key+':'+market).filter(owner=>game.world.accounts[owner+':'+market])];
-      if(new Set(existingOwners).size>1)throw new ConflictException('两种身份在该区服已有不同角色，不能自动合并资产');
-      const existing=rows.find(Boolean)?.owner??subjects.map(key=>key+':'+market).find(owner=>game.world.accounts[owner+':'+market]);
-      const owner=existing??subject+':'+market;
-      for(const key of subjects)repository.db.prepare('INSERT OR IGNORE INTO role_owners(subject,market,owner) VALUES(?,?,?)').run(key,market,owner);
+      const candidates=[...rows.filter(Boolean).map(row=>row.owner),...subjects.map(key=>key+':'+market)];
+      const funded=[...new Set(candidates.filter(owner=>game.world.accounts[owner+':'+market]))];
+      if(funded.length>1)throw new ConflictException('两种身份在该区服已有不同角色，不能自动合并资产');
+      // Older setup previews could reserve an owner without creating a player.
+      const owner=funded[0]??rows.find(Boolean)?.owner??subject+':'+market;
+      if(persist) for(const key of subjects)repository.db.prepare('INSERT INTO role_owners(subject,market,owner) VALUES(?,?,?) ON CONFLICT(subject,market) DO UPDATE SET owner=excluded.owner WHERE owner<>excluded.owner').run(key,market,owner);
       return owner;
     })();
   };

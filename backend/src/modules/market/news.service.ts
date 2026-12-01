@@ -101,8 +101,8 @@ export class NewsService {
 
     // 填充占位符
     // Q9：{C} 按模板关键词分场景生成合理数值（降准/GDP/营收/派现/回购/订单/流动性等）
-    fill(template: { title: string; desc?: string }) {
-        const stock = this.marketData.getRandomStock();
+    fill(template: { title: string; desc?: string }, marketData = this.marketData) {
+        const stock = marketData.getRandomStock();
         const company = stock?.name || '某公司';
         const code = stock?.code || '000000';
         const industry = stock?.industry || '某行业';
@@ -134,7 +134,7 @@ export class NewsService {
         return { title: sub(template.title), description: sub(template.desc || ''), stock };
     }
 
-    generateDailyNews(marketRegime: string, gameDay = 0) {
+    generateDailyNews(marketRegime: string, gameDay = 0, marketData = this.marketData) {
         if (Math.random() > 0.72) {
             this.currentNews = null;
             return null;
@@ -163,7 +163,7 @@ export class NewsService {
         }
         const template = pool[Math.floor(Math.random() * pool.length)];
         this.usedKeys.add(stage + '|' + template.title);
-        const filled = this.fill(template);
+        const filled = this.fill(template, marketData);
         const duration = Math.max(1, template.duration + Math.floor(Math.random() * 2) - 1);
         const impact: Record<string, number> = {};
         for (const [factor, val] of Object.entries(template.impact || {})) {
@@ -182,11 +182,11 @@ export class NewsService {
         };
         this.currentNews = news;
         // P3 新闻因果链：因子冲击 + 定向个股/行业冲击 + 持久衰减档案（数日定价过程）由 applyNewsImpact 统一处理
-        this.marketData.applyNewsImpact(news);
+        marketData.applyNewsImpact(news);
         // 内幕消息（低概率附加）——由 market.service 错峰播报（不再即时广播，避免开盘新闻扎堆）
         if (Math.random() < 0.02) {
             const insider = this.insiderTemplates[Math.floor(Math.random() * this.insiderTemplates.length)];
-            const ins = this.fill(insider);
+            const ins = this.fill(insider, marketData);
             const insiderNews: InsiderNews = {
                 title: ins.title,
                 description: ins.description,
@@ -198,7 +198,7 @@ export class NewsService {
                 targetedSymbol: insider.symbol ? ins.stock?.symbol : null,
             };
             if (insiderNews.targetedSymbol)
-                this.marketData.applyNewsImpact(insiderNews);
+                marketData.applyNewsImpact(insiderNews);
             news.insiderNews = insiderNews;
             this.logger.warn('内幕消息: ' + insiderNews.title);
         }

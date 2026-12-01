@@ -68,7 +68,12 @@ export function adaptLedger(raw:any,principal:Principal,stocks:any[],state:any,f
     id:'topic:'+index+':'+day,sequence:index,market:principal.market,day,kind:'topic',title:typeof item==='string'?item:item.title??item.topic??item.industry+'行业热点',
     detail:typeof item==='string'?item:item.content??item.description??`热度 ${(num(item.strength)*100).toFixed(0)}% · 持续 ${num(item.duration)} 个交易日`,impact:num(item.impact),time:Date.now(),
   }));
-  events.unshift(...(state.news??[]).filter((item:any)=>item.market===principal.market).slice(0,60).map((item:any,index:number)=>({id:'news:'+item.publishedAt+':'+index,sequence:index,market:principal.market,day,kind:item.type??'news',title:item.title,detail:item.description??'',impact:item.type==='bullish'?1:item.type==='bearish'?-1:0,time:Date.parse(item.publishedAt)||Date.now()})));
+  events.unshift(...(state.news??[]).filter((item:any)=>item.market===principal.market).slice(0,60).map((item:any,index:number)=>({
+    id:item.id ?? 'news:'+item.publishedAt+':'+index, sequence:index, market:principal.market, day:item.gameDay ?? day,
+    kind:item.type ?? 'news', title:item.title, detail:item.description ?? '', impact:item.type==='bullish'?1:item.type==='bearish'?-1:0,
+    time:Date.parse(item.publishedAt)||Date.now(),
+    ...(item.storyId ? {storyId:item.storyId, originDay:item.originDay, verification:item.verification, symbol:item.targetedSymbol} : {})
+  })));
   const snapshot:Snapshot={protocolVersion:2,kind:'snapshot',worldVersion:raw.ledgerVersion,sequence:raw.ledgerVersion,mode:'real',
     simulatedAt:Object.fromEntries(MARKETS.map(m=>[m,markets[m].clock])) as Snapshot['simulatedAt'],
     instruments,quotes,markets,indices:[{market:principal.market,value:instruments.length?instruments.reduce((s,row)=>s+quotes[row.symbol].price/Math.max(1,row.initialPrice),0)/instruments.length*1000:1000,
@@ -116,7 +121,7 @@ export class UnifiedLedger {
   async command(token:string,p:Principal,body:any,keyValue:unknown) {
     let key:string;try{key=commandKey(keyValue);}catch{throw new BadRequestException('需要有效的幂等键');}
     if(body?.market!==undefined&&body.market!==p.market)throw new BadRequestException('角色区服不可切换');
-    if(!['order','cancel','leverage','reset','fund','season'].includes(body?.kind))throw new BadRequestException('正式版不支持该操作或跨区划转');
+    if(!['order','cancel','leverage','reset','fund','season','work','stock-tip'].includes(body?.kind))throw new BadRequestException('正式版不支持该操作或跨区划转');
     const json=JSON.stringify(body);const previous=this.db.prepare('SELECT * FROM formal_commands WHERE owner=? AND key=?').get(p.owner,key) as any;
     if(previous&&previous.body!==json)throw new BadRequestException('幂等键已用于其他操作');
     if(previous?.result)return JSON.parse(previous.result);
@@ -129,6 +134,14 @@ export class UnifiedLedger {
     }else if(body.kind==='cancel'){
       if(typeof body.orderId!=='string'||body.orderId.length>100)throw new BadRequestException('订单无效');
       path='/api/trading/order/'+encodeURIComponent(body.orderId)+mode;method='DELETE';payload=undefined;
+    }else if(body.kind==='work'){
+      if (!['start','collect'].includes(body.action)) throw new BadRequestException('工作操作无效');
+      path = '/api/account/work' + mode;
+      payload = {action:body.action};
+    }else if(body.kind==='stock-tip'){
+      if (!body.symbol || !body.recipient || !['bullish','bearish','neutral'].includes(body.stance)) throw new BadRequestException('请填写收件人、股票和观点');
+      path = '/api/market/stock-tips' + mode;
+      payload = {symbol:body.symbol,recipient:body.recipient,stance:body.stance,requestId:key};
     }else if(body.kind==='leverage'){
       if(typeof body.leverage!=='number'||!Number.isFinite(body.leverage)||body.leverage<1||body.leverage>3)throw new BadRequestException('杠杆必须为1–3');
       path='/api/account/leverage'+mode;payload={leverage:body.leverage};

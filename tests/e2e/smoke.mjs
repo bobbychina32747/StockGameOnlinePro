@@ -667,6 +667,40 @@ function pageFetchStmt(pathAndQuery, init = '{}') {
   `;
 }
 
+async function submitGameCredentials(registering) {
+  const switchText = registering ? '注册游戏账号' : '已有游戏账号，去登录';
+  const switched = await evalJs(`
+    const button = [...document.querySelectorAll('.login-page button')].find(button => button.textContent === ${JSON.stringify(switchText)});
+    if (!button) return false;
+    button.click();
+    return true;
+  `);
+  must(switched.ok && switched.value, `找不到账号入口：${switchText}`);
+  const submitText = registering ? '注册并进入游戏' : '登录游戏';
+  const ready = await waitUntil(page(`
+    const button = document.querySelector('.login-page form button');
+    return { ok: button?.textContent === ${JSON.stringify(submitText)} && !!document.querySelector('#game-confirm') === ${registering} };
+  `), 10000, 300);
+  must(ready.ok, `未显示对应表单：${submitText}`);
+
+  const filled = await evalJs(`
+    ${JS_SET_VALUE}
+    setVal(document.getElementById('game-username'), ${JSON.stringify(state.user)});
+    setVal(document.getElementById('game-password'), ${JSON.stringify(state.userPass)});
+    const confirm = document.getElementById('game-confirm');
+    if (confirm) setVal(confirm, ${JSON.stringify(state.userPass)});
+    return true;
+  `);
+  must(filled.ok, `无法填写游戏账号表单：${filled.error || ''}`);
+  const submitted = await evalJs(`
+    const form = document.querySelector('.login-page form');
+    if (!form.reportValidity()) return false;
+    form.requestSubmit();
+    return true;
+  `);
+  must(submitted.ok && submitted.value, `未提交游戏账号表单：${submitText}`);
+}
+
 // 链路 ①：打开首页 → 注册（或重名 200+success:false → 转登录）→ 断言进入主界面（DOM 断言）
 async function chainAuth(A) {
   state.user = `e2e_${Date.now().toString(36)}`;
@@ -682,21 +716,7 @@ async function chainAuth(A) {
   A.ok('登录页表单可见', loginForm.hasForm);
 
   // b) 切到注册 → 填表 → 注册（新用户名，走成功分支）
-  const regFilled = await evalJs(`
-    ${JS_SET_VALUE}
-    const sw = document.querySelector('.login-page .switch a');
-    if (sw) sw.click();
-    await new Promise((r) => setTimeout(r, 200));
-    const form = document.querySelector('.login-page form');
-    setVal(form.querySelector('input[type=text]'), ${JSON.stringify(state.user)});
-    setVal(form.querySelector('input[type=password]'), ${JSON.stringify(state.userPass)});
-    await new Promise((r) => setTimeout(r, 100));
-    const btn = form.querySelector('button[type=submit]');
-    return { btnText: (btn || {}).textContent || '', disabled: !!btn.disabled };
-  `);
-  must(regFilled.ok, `注册表单填充失败：${regFilled.error}`);
-  A.eq('切换到注册态按钮文案', regFilled.value.btnText, '注册');
-  await evalJs(`document.querySelector('.login-page form button[type=submit]').click(); return true;`);
+  await submitGameCredentials(true);
 
   const entered = await waitUntil(page(`
     const layout = document.querySelector('.app-layout');
@@ -717,19 +737,7 @@ async function chainAuth(A) {
   const backToLogin = await waitUntil(page(`return { ok: !!document.querySelector('.login-page form') };`), 15000, 400);
   must(backToLogin.ok, '退出后未回到登录页');
 
-  const dupFilled = await evalJs(`
-    ${JS_SET_VALUE}
-    const sw = document.querySelector('.login-page .switch a');
-    if (sw) sw.click();
-    await new Promise((r) => setTimeout(r, 200));
-    const form = document.querySelector('.login-page form');
-    setVal(form.querySelector('input[type=text]'), ${JSON.stringify(state.user)});
-    setVal(form.querySelector('input[type=password]'), ${JSON.stringify(state.userPass)});
-    await new Promise((r) => setTimeout(r, 100));
-    form.querySelector('button[type=submit]').click();
-    return true;
-  `);
-  must(dupFilled.ok, `重名注册步骤失败：${dupFilled.error}`);
+  await submitGameCredentials(true);
 
   const dupShown = await waitUntil(page(`
     const err = document.querySelector('.login-page .error');
@@ -741,18 +749,7 @@ async function chainAuth(A) {
   A.ok('重名后仍停留登录页（未误跳转）', dupShown.stillOnLogin);
 
   // d) 转登录成功 → 再次断言主界面
-  await evalJs(`
-    ${JS_SET_VALUE}
-    const sw = document.querySelector('.login-page .switch a');
-    if (sw) sw.click();
-    await new Promise((r) => setTimeout(r, 200));
-    const form = document.querySelector('.login-page form');
-    setVal(form.querySelector('input[type=text]'), ${JSON.stringify(state.user)});
-    setVal(form.querySelector('input[type=password]'), ${JSON.stringify(state.userPass)});
-    await new Promise((r) => setTimeout(r, 100));
-    form.querySelector('button[type=submit]').click();
-    return true;
-  `);
+  await submitGameCredentials(false);
   const relogin = await waitUntil(page(`
     const layout = document.querySelector('.app-layout');
     const uname = document.querySelector('.app-layout .user-info .username');

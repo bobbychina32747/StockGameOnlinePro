@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, Post, Query, Req, Res, UnauthorizedException, BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Param, Post, Query, Req, Res, UnauthorizedException, BadRequestException, ServiceUnavailableException, HttpCode } from '@nestjs/common';
 import { GameService } from './service';
 import { AuthBridge, tokenFrom } from './auth';
 import { commandKey, marketId, parseCommand } from '../../packages/protocol/commands';
@@ -42,21 +42,34 @@ export class GameController {
     if(!this.game.world.accounts[accountId(principal.owner,market)])await this.game.execute({kind:'create-player',owner:principal.owner,name:principal.name,market},'create:'+principal.owner);
     response.setHeader('Set-Cookie',this.demoCookie(session.token,86400,'rgp-role-'+market));response.setHeader('Cache-Control','no-store');return {...principal,token:session.token};
   }
+  @Post('auth/site-status') @HttpCode(200)
+  async siteStatus(@Req() request:any) {
+    this.auth.assertOrigin(request.headers.origin);
+    if (this.auth.config.sandbox) throw new BadRequestException('沙盒与站点账户隔离，请使用沙盒账户');
+    const status = await this.auth.siteStatus(String(request.headers.cookie ?? ''));
+    // The standalone engine can create a realm role without a legacy game account.
+    return {...status,needsAccountSetup:false};
+  }
   @Post('auth/site-session') async siteSession(@Body() body:any,@Req() request:any,@Res({passthrough:true}) response:any) {
     const market=this.realm(body?.market);
     this.auth.assertOrigin(request.headers.origin);if(this.auth.config.sandbox) throw new BadRequestException('沙盒与站点账户隔离，请使用沙盒账户');
     const cookie=String(request.headers.cookie??'');const result=await this.auth.request('/api/auth/identity/token',{},cookie);const user=await this.auth.request('/api/auth/identity/me',undefined,cookie);response.setHeader('Cache-Control','no-store');
     const linked=await this.auth.request('/api/auth/site-session',{create:false},cookie);
-    const session=await this.auth.createSiteSession(result.token,market,user.username??'站点玩家',linked.user?.id?'game:'+linked.user.id:undefined);const principal=session.principal;const existing=this.game.world.accounts[accountId(principal.owner,market)];
-    if(!existing&&!body?.createRemaster) return {...result,needsRemasterAccount:true,owner:principal.owner};
-    if(!existing) await this.game.execute({kind:'create-player',owner:principal.owner,name:principal.name,market},'create:'+principal.owner);
+    if(linked.needsAccountSetup!==true&&!linked.user?.id) throw new ServiceUnavailableException('游戏账号服务响应无效，请稍后重试');
+    const name=user.username??'站点玩家';
+    const role=await this.auth.prepareSiteRole(result.token,market,name,linked.user?.id?'game:'+linked.user.id:undefined);
+    const existing=this.game.world.accounts[accountId(role.owner,market)];
+    if(!existing&&body?.createRemaster!==true) return {needsRemasterAccount:true,owner:role.owner,mayLinkGameAccount:linked.needsAccountSetup===true};
+    if(!existing) await this.game.execute({kind:'create-player',owner:role.owner,name,market},'create:'+role.owner);
+    const session=role.enter(),principal=session.principal;
     response.setHeader('Set-Cookie',this.demoCookie(session.token,600,'rgp-role-'+market));
-    return {...result,...principal,token:session.token,user,name:principal.name};
+    return {...principal,token:session.token};
   }
   @Post('auth/site-link') async siteLink(@Body() body:any,@Req() request:any) {
     this.auth.assertOrigin(request.headers.origin);if(this.auth.config.sandbox) throw new BadRequestException('沙盒不会绑定真实账户');
     if(typeof body?.username!=='string'||typeof body?.password!=='string'||body.username.length>50||body.password.length>200) throw new BadRequestException('账号证明无效');
-    return {...await this.auth.request('/api/auth/site-link',{username:body.username,password:body.password},String(request.headers.cookie??'')),needsRemasterAccount:true};
+    await this.auth.request('/api/auth/site-link',{username:body.username,password:body.password},String(request.headers.cookie??''));
+    return {success:true,needsRemasterAccount:true};
   }
   @Post('auth/logout') async logout(@Req() request:any,@Res({passthrough:true}) response:any) {
     this.auth.assertOrigin(request.headers.origin);const token=tokenFrom(request);let market='CN';try{market=(await this.auth.authenticate(token)).market;}catch{}this.auth.revoke(token);

@@ -65,6 +65,8 @@ test('formal HTTP + real websocket use the old ledger for both login methods and
    else if(req.url==='/api/market/stocks')result=stocks;
    else if(req.url==='/api/market/state')result=state;
    else if(req.url==='/api/fund')result=funds;
+   else if(req.url==='/api/account/work?mode=CN')result=req.method==='GET'?{state:'available'}:{success:true,state:'working',action:body.action};
+   else if(req.url==='/api/market/stock-tips?mode=CN')result=req.method==='GET'?{items:[]}:{success:true,receivedKey:body.requestId};
    else if(req.url.startsWith('/api/account/unified'))result={...raw,ledgerVersion:Date.now()};
    else if(req.url.startsWith('/api/trading/order')){orderPayload=body;result={success:true,order:{...raw.orders[0],clientOrderId:body.clientOrderId}};}
    else if(req.url.startsWith('/api/market/klines'))result=[{time:'2024-02-01T02:00:00Z',open:12,high:13,low:11,close:12.34,volume:100}];
@@ -75,6 +77,15 @@ test('formal HTTP + real websocket use the old ledger for both login methods and
  try{
   const native=(await call('/auth/login',{username:'old-player',password:'fixture-password',market:'CN'})).data;
   const site=(await call('/auth/site-session',{market:'CN'})).data;assert.equal(native.owner,site.owner);assert.equal(native.owner,principal.owner);
+  assert.equal((await call('/work',undefined,native.token)).data.state,'available');
+  assert.deepEqual((await call('/stock-tips',undefined,native.token)).data.items,[]);
+  const shift=await call('/commands',{kind:'work',action:'start'},native.token,{'Idempotency-Key':'shift-start-test'});
+  assert.equal(shift.data.data.action,'start');
+  const tip={kind:'stock-tip',recipient:'test-player',symbol:'T1',stance:'bullish'};
+  const sent=await call('/commands',tip,native.token,{'Idempotency-Key':'send-tip-test'});
+  assert.equal(sent.data.data.receivedKey,'send-tip-test');
+  assert.deepEqual((await call('/commands',tip,native.token,{'Idempotency-Key':'send-tip-test'})).data,sent.data);
+  assert.equal(seen.filter(path=>path==='/api/market/stock-tips?mode=CN').length,2);
   assert.notEqual(native.token,'native-backend-token');const snapshot=(await call('/state',undefined,native.token)).data;assert.equal(snapshot.accounts.CN.id,'original-account-uuid');assert.equal(snapshot.accounts.CN.cash,1234567);
   socket=io(app.url+'/v2',{auth:{token:native.token,market:'CN'},transports:['websocket'],reconnection:false});
   const live=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('websocket timeout')),4000);socket.once('snapshot',value=>{clearTimeout(timer);resolve(value);});socket.once('connect_error',reject);});assert.equal(live.accounts.CN.id,'original-account-uuid');

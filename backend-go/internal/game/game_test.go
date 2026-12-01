@@ -32,6 +32,22 @@ type contractCase struct {
 	Expected  object
 }
 
+func TestRumorEventsKeepTheirOriginalStoryAndRealm(t *testing.T) {
+	state := object{"news": []any{
+		object{"id": "update", "storyId": "story", "verification": "confirmed", "gameDay": 31, "originDay": 30, "targetedSymbol": "T1", "market": "CN"},
+		object{"id": "foreign", "market": "HK"},
+		object{"id": "first", "storyId": "story", "verification": "unverified", "gameDay": 30, "originDay": 30, "targetedSymbol": "T1", "market": "CN"},
+	}}
+	events := eventsFor(state, "CN", 32)
+	if len(events) != 2 {
+		t.Fatalf("expected two local bulletins, got %d", len(events))
+	}
+	latest, original := obj(events[0]), obj(events[1])
+	if latest["storyId"] != original["storyId"] || latest["id"] != "update" || original["day"] != 30 || latest["verification"] != "confirmed" || latest["symbol"] != "T1" {
+		t.Fatalf("lost the rumor history: %v", events)
+	}
+}
+
 func fixtures(t testing.TB) []contractCase {
 	t.Helper()
 	data, err := os.ReadFile("testdata/ledger.json")
@@ -309,6 +325,88 @@ func login(t testing.TB, client *http.Client, base string, remember bool) string
 	}
 	return str(value["token"])
 }
+func TestSiteStatusBeforeRealmSelection(t *testing.T) {
+	var mode atomic.Value
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		calls.Add(1)
+		var body object
+		json.NewDecoder(req.Body).Decode(&body)
+		if req.URL.Path != "/api/auth/site-session" || req.Method != "POST" || req.Header.Get("Cookie") != "sid=synthetic" || !reflect.DeepEqual(body, object{"create": false}) {
+			t.Errorf("unexpected site status lookup: path=%s body=%v", req.URL.Path, body)
+		}
+		switch mode.Load() {
+		case "setup":
+			writeJSON(w, object{"needsAccountSetup": true, "identity": object{"id": "private-id", "username": "New player"}})
+		case "linked":
+			writeJSON(w, object{"token": "private-access-token", "user": object{"id": "private-id", "username": "Returning player"}})
+		case "unavailable":
+			writeError(w, errorf(503, "fixture outage"))
+		case "limited":
+			writeError(w, errorf(429, "fixture limit"))
+		case "expired":
+			writeError(w, errorf(401, "expired"))
+		case "invalid":
+			writeJSON(w, object{})
+		}
+	}))
+	defer upstream.Close()
+	app := newTestApp(t, upstream.URL, ":memory:")
+	check := func(cookie, origin string, status int, expected object) {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/api/v2/auth/site-status", strings.NewReader(`{"create":true,"market":"HK"}`))
+		req.Header.Set("Cookie", cookie)
+		req.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, req)
+		if w.Code != status || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Set-Cookie") != "" {
+			t.Fatalf("%v: response %d headers %v", mode.Load(), w.Code, w.Header())
+		}
+		if expected != nil {
+			var result object
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || !reflect.DeepEqual(result, expected) {
+				t.Fatalf("%v: expected %v, got %v", mode.Load(), expected, result)
+			}
+		}
+	}
+	check("", "http://fixture.test", 401, nil)
+	check("sid=synthetic", "https://other.invalid", 403, nil)
+	if calls.Load() != 0 {
+		t.Fatal("invalid request reached account service")
+	}
+	for _, tc := range []struct {
+		mode   string
+		status int
+		result object
+	}{
+		{"setup", 200, object{"needsAccountSetup": true, "name": "New player"}},
+		{"linked", 200, object{"needsAccountSetup": false, "name": "Returning player"}},
+		{"unavailable", 503, nil}, {"limited", 429, nil}, {"expired", 401, nil}, {"invalid", 503, nil},
+	} {
+		mode.Store(tc.mode)
+		check("rgp-role-CN=private-role; sid=synthetic", "http://fixture.test", tc.status, tc.result)
+	}
+	if calls.Load() != 6 || len(app.auth.sessions) != 0 {
+		t.Fatal("status should only look up account membership")
+	}
+}
+
+func TestRegistrationRejectionPreservesAccountError(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/api/auth/register" {
+			t.Errorf("unexpected registration lookup %s", req.URL.Path)
+		}
+		writeJSON(w, object{"success": false, "error": "注册失败，请更换用户名"})
+	}))
+	defer upstream.Close()
+	server := httptest.NewServer(newTestApp(t, upstream.URL, ":memory:"))
+	defer server.Close()
+	status, result := call(t, server.Client(), server.URL, "auth/register", "POST", "", object{"username": "fixture", "password": "fixture-password", "market": "HK"}, nil)
+	if status != 400 || result["message"] != "注册失败，请更换用户名" {
+		t.Fatalf("registration rejection: %d %v", status, result)
+	}
+}
+
 func TestHTTPIdentityLedgerCommandsAndIsolation(t *testing.T) {
 	fixture := newFixture(t)
 	app := newTestApp(t, fixture.server.URL, ":memory:")

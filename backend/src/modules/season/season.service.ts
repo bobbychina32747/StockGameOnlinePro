@@ -32,8 +32,14 @@ function isUniqueViolation(err: any): boolean {
 @Injectable()
 export class SeasonService {
     private readonly logger = new Logger(SeasonService.name);
-    // 防并发结算：单进程串行锁（与结算队列同理）
+    // Enrollment, settlement and work income must agree on when competition balances were captured.
     private settleChain: Promise<unknown> = Promise.resolve();
+
+    withSeasonLock<T>(action: () => Promise<T>): Promise<T> {
+        const result = this.settleChain.then(action);
+        this.settleChain = result.then(() => undefined, () => undefined);
+        return result;
+    }
 
     constructor(
         @InjectRepository(Season) private readonly seasonRepo: Repository<Season>,
@@ -113,6 +119,10 @@ export class SeasonService {
 
     // 报名：报名窗口（enrolling）内一键报名，三市场账户同时参赛；首个报名者触发开赛（anchorDay=当前各市场 gameDay）
     async enroll(userId: string) {
+        return this.withSeasonLock(() => this.enrollInner(userId));
+    }
+
+    private async enrollInner(userId: string) {
         const season = await this.ensureSeason();
         if (season.status !== SeasonStatus.ENROLLING) {
             return { success: false, error: '当前赛季已开赛，报名已截止' };
@@ -251,9 +261,7 @@ export class SeasonService {
     }
 
     async settleSeason() {
-        const run = this.settleChain.then(() => this.settleSeasonInner());
-        this.settleChain = run.then(() => undefined, () => undefined);
-        return run;
+        return this.withSeasonLock(() => this.settleSeasonInner());
     }
 
     async settleSeasonInner() {

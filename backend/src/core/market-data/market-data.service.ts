@@ -21,6 +21,7 @@ import { dailyFactorDrift, dailyValueDrift } from './price-drift';
 import { MarketRuntimeStore, encodeAiLedger, decodeAiLedger } from './runtime-state';
 import { calibratedVolume, modeledFloatShares, eventVolumeIncrement } from '../../common/volume-model';
 import { fiveMinuteHistory } from './candle-aggregation';
+import { issueRumor, resolveRumor, type RumorArchive, type RumorBulletin } from './rumor-news';
 
 // R5-⑧ 做市商库存风控阈值（每个做市商 / 每只标的的净库存上下限，单位：股）：
 // 取 ±60,000 股 ≈ 单次报价量的几十倍（MM_PARAMS.quoteSize=800；任务书原按 500 股估的"百倍量级"，
@@ -150,6 +151,10 @@ export class MarketDataService {
     // P3 基本面：行业景气周期（四阶段马尔可夫）、新闻持久影响档案、宏观数据日历
     private industryCycles: Map<string, string>;
     private newsImpacts: any[];
+    private rumors: RumorArchive = { pending: null, history: [] };
+    private publishedRumors: RumorBulletin[] = [];
+    private rumorToPublish: RumorBulletin | null = null;
+    private savingRumor: Promise<void> | null = null;
     private macroEvents: any[];
     private macroHistory: any[];
     constructor(
@@ -526,6 +531,8 @@ export class MarketDataService {
         this.marketRegime = saved.marketRegime; this.industryCycles = new Map(saved.industryCycles);
         this.burstingIndustries = new Set(saved.burstingIndustries); this.burstLastDay = new Map(saved.burstLastDay);
         this.newsImpacts = saved.newsImpacts; this.macroEvents = saved.macroEvents;
+        this.rumors = saved.rumors ?? { pending: null, history: [] };
+        this.publishedRumors = this.rumors.history;
         this.indexDivisors = saved.indexDivisors;
         this.logger.log('已恢复行情与 AI 账本，交易日 ' + this.gameDay + '，分钟 ' + saved.counter);
     }
@@ -556,7 +563,7 @@ export class MarketDataService {
         await this.runtimeStore.save(this.market, { version: 1, market: this.market, gameDay: this.gameDay, tickCount: this.tickCount,
             counter, calendarState:this.calendarState, stocks, aiLedger: encodeAiLedger(this.aiLedger), factors: this.factors, hotTopics: this.hotTopics,
             marketRegime: this.marketRegime, industryCycles: [...this.industryCycles], burstingIndustries: [...this.burstingIndustries],
-            burstLastDay: [...this.burstLastDay], newsImpacts: this.newsImpacts, macroEvents: this.macroEvents, indexDivisors: this.indexDivisors });
+            burstLastDay: [...this.burstLastDay], newsImpacts: this.newsImpacts, rumors: this.rumors, macroEvents: this.macroEvents, indexDivisors: this.indexDivisors });
         this.lastRuntimeSave = Date.now();
     }
     start() {
@@ -2808,6 +2815,47 @@ export class MarketDataService {
     getRandomStock() {
         const arr = [...this.stocks.values()];
         return arr.length ? arr[Math.floor(Math.random() * arr.length)] : null;
+    }
+
+    getRumorHistory() {
+        return this.publishedRumors;
+    }
+
+    async publishDueRumor(counter: number): Promise<RumorBulletin | null> {
+        if (this.savingRumor) {
+            await this.savingRumor;
+            return null;
+        }
+        const day = this.gameDay;
+        if (!this.rumorToPublish) {
+            if (day <= (this.rumors.history[0]?.gameDay ?? -1)) return null;
+            let bulletin: RumorBulletin;
+            if (this.rumors.pending) {
+                bulletin = resolveRumor(this.rumors.pending, day);
+                this.applyNewsImpact(bulletin);
+                this.rumors.pending = null;
+            } else {
+                if (day % 3 !== 0) return null;
+                const stock = this.getRandomStock();
+                if (!stock) return null;
+                this.rumors.pending = issueRumor(this.market, day, stock);
+                bulletin = this.rumors.pending.original;
+            }
+            this.rumors.history = [bulletin, ...this.rumors.history].slice(0, 40);
+            this.rumorToPublish = bulletin;
+        }
+        // Store the private finding, public bulletin and price impact in one realm snapshot.
+        // A failed save retries this same change without rolling again or moving the price twice.
+        const bulletin = this.rumorToPublish;
+        this.savingRumor = this.persistRuntimeState(counter, true);
+        try {
+            await this.savingRumor;
+            this.publishedRumors = this.rumors.history;
+            this.rumorToPublish = null;
+            return bulletin;
+        } finally {
+            this.savingRumor = null;
+        }
     }
     // P3 新闻因果链：首日即时冲击（40%）+ 持久影响档案（60% 按几何衰减分摊数日）
     // 新闻 → 因子冲击 + 定向个股/行业价格冲击，利好利空的定价过程持续数日（不再一次性打完）

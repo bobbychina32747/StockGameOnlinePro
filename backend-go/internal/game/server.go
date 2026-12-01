@@ -295,6 +295,29 @@ func (server *Server) authRoute(w http.ResponseWriter, req *http.Request, path s
 		server.cookie(w, "", market, false, -1)
 		return object{"success": true}, nil
 	}
+	if path == "site-status" {
+		sid, err := req.Cookie("sid")
+		if err != nil || sid.Value == "" {
+			return nil, errorf(401, "请先登录站点账号")
+		}
+		result, err := server.up.call(req.Context(), "POST", "/api/auth/site-session", "", sid.String(), "", object{"create": false})
+		if err != nil {
+			return nil, err
+		}
+		row := obj(result)
+		needsSetup := truth(row["needsAccountSetup"])
+		user := obj(row["user"])
+		if needsSetup {
+			user = obj(row["identity"])
+		} else if str(user["id"]) == "" || str(row["token"]) == "" {
+			return nil, errorf(503, "游戏账号服务响应无效，请稍后重试")
+		}
+		status := object{"needsAccountSetup": needsSetup}
+		if name := str(user["username"]); name != "" {
+			status["name"] = name
+		}
+		return status, nil
+	}
 	body, err := readBody(w, req)
 	if err != nil {
 		return nil, err
@@ -336,6 +359,16 @@ func (server *Server) authRoute(w http.ResponseWriter, req *http.Request, path s
 	row := obj(result)
 	if truth(row["needsAccountSetup"]) {
 		return object{"needsAccountSetup": true, "identity": row["identity"]}, nil
+	}
+	if path == "register" && row["success"] == false {
+		message := str(row["error"])
+		if message == "" {
+			message = "注册失败，请更换用户名"
+		}
+		return nil, errorf(400, "%s", message)
+	}
+	if str(row["token"]) == "" {
+		return nil, errorf(503, "游戏账号服务响应无效，请稍后重试")
 	}
 	ctx, cancel := context.WithTimeout(req.Context(), 5*time.Second)
 	defer cancel()

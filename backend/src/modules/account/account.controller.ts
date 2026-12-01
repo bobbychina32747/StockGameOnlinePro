@@ -1,12 +1,26 @@
-import { Body, Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Post, Query, UseGuards } from '@nestjs/common';
 import { CurrentUser, JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { User } from '../../infrastructure/database/entities/user.entity';
 import { AccountService } from './account.service';
+import { WorkService } from './work.service';
 
 @Controller('account')
 @UseGuards(JwtAuthGuard)
 export class AccountController {
-    constructor(private readonly accountService: AccountService) {}
+    constructor(private readonly accountService: AccountService, private readonly work: WorkService) {}
+
+    @Get('work')
+    @Header('Cache-Control', 'no-store')
+    getWork(@CurrentUser() user: User, @Query('mode') mode = 'CN') {
+        return this.work.get(user.id, mode);
+    }
+
+    @Post('work')
+    @HttpCode(200)
+    @Header('Cache-Control', 'no-store')
+    workAction(@CurrentUser() user: User, @Query('mode') mode = 'CN', @Body('action') action: unknown) {
+        return this.work.act(user.id, mode, action);
+    }
 
     @Get('unified')
     getUnifiedLedger(@CurrentUser() user: User, @Query('mode') mode: string = 'CN') {

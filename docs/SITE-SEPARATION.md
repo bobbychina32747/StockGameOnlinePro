@@ -9,7 +9,7 @@ The 2026-11-10 local change removes personal-site implementations from this repo
 | Go API | Game session transport, HTTP/SSE, snapshot adaptation, command idempotency; forwards financial mutations to the game core |
 | Optional Node adapters | Supported compatibility entrypoints with the same split upstream configuration |
 
-The game neither loads site entities nor opens the site database. A nullable unique scalar `users.identityId` preserves the current account binding without importing an identity entity. The `check:boundaries` gate prevents the removed site modules and entities from returning and verifies the seventeen-table game allowlist against its entities and runtime state.
+The game uses a nullable unique scalar `users.identityId` to preserve account bindings. The `check:boundaries` gate checks that site modules stay in the independent site repository and that the game table allowlist matches game entities and runtime state. Work shifts and private stock outlooks belong to game roles.
 
 The game loads `.env.game`, not the old combined `.env`. Production rejects site-only environment keys without displaying values. Native SQLite preparation rejects mixed schemas before synchronization; the production database file must already exist. These are native SQLite guards, not a claim that other database drivers have received the same cutover validation.
 

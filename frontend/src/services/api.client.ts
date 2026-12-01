@@ -11,10 +11,17 @@ const api = axios.create({
 });
 
 // 自动注入 JWT Token
+type SessionRequest = InternalAxiosRequestConfig & { retryWithToken?: string; playerId?: string };
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   const token = localStorage.getItem('token');
+  const request = config as SessionRequest;
+  if (request.retryWithToken && request.retryWithToken !== token) {
+    throw new axios.CanceledError('游戏账号已切换');
+  }
   if (token && config.headers) {
     config.headers.Authorization = `Bearer ${token}`;
+    try { request.playerId = JSON.parse(localStorage.getItem('user') || 'null')?.id; }
+    catch { request.playerId = undefined; }
   }
   return config;
 });
@@ -41,17 +48,21 @@ api.interceptors.response.use(
     // 旧账号请求迟到时，不能清掉已切换的新账号会话。
     const belongsToCurrentSession = !!currentToken && requestAuthorization === `Bearer ${currentToken}`;
     if (err.response?.status === 401 && !isAuthRequest && belongsToCurrentSession) {
-      const config = err.config as InternalAxiosRequestConfig & { siteAuthRetried?: boolean };
-      if (tokenAlgorithm(currentToken) === 'EdDSA' && !config.siteAuthRetried && renewedHandler) {
+      const config = err.config as SessionRequest;
+      if (tokenAlgorithm(currentToken) === 'EdDSA' && !config.retryWithToken && renewedHandler) {
         try {
           // A sleeping tab may miss the timer. Renew once before discarding its session.
           const session = await siteAuthApi.session();
-          if (localStorage.getItem('token') !== currentToken) return Promise.reject(err);
+          const latest = localStorage.getItem('token');
           if ('token' in session) {
-            renewedHandler(session);
-            config.siteAuthRetried = true;
+            if (latest !== currentToken && latest !== session.token) return Promise.reject(err);
+            if (latest === currentToken) renewedHandler(session);
+            // A site cookie can now belong to a different player. Never replay the old player's request there.
+            if (config.playerId !== session.user.id) return Promise.reject(err);
+            config.retryWithToken = session.token;
             return api.request(config);
           }
+          if (latest !== currentToken) return Promise.reject(err);
         } catch (renewError: any) {
           if (localStorage.getItem('token') !== currentToken || renewError.response?.status !== 401) {
             return Promise.reject(err);
@@ -66,10 +77,12 @@ api.interceptors.response.use(
 
 // ─── Auth ───
 export const authApi = {
-  login: (username: string, password: string) =>
-    api.post('/auth/login', { username, password }).then((r) => r.data),
-  register: (username: string, password: string) =>
-    api.post('/auth/register', { username, password }).then((r) => r.data),
+  login: (username: string, password: string, rememberMe = false) =>
+    api.post<Pick<GameSession, 'token' | 'user'>>('/auth/login', { username, password, rememberMe }).then((r) => r.data),
+  register: (username: string, password: string, rememberMe = false) =>
+    api.post<Pick<GameSession, 'token' | 'user'> | { success: false; error: string }>(
+      '/auth/register', { username, password, rememberMe },
+    ).then((r) => r.data),
 };
 
 // ─── Phase C: 模拟大赛 ───

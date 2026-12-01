@@ -45,6 +45,7 @@ describe('401 session ownership', () => {
     const logout = jest.fn(); setUnauthorizedHandler(logout);
     setSessionRenewedHandler(session => { localStorage.setItem('token', session.token); });
     localStorage.setItem('token', siteToken);
+    localStorage.setItem('user', JSON.stringify(user));
     (siteAuthApi.session as jest.Mock).mockResolvedValue({ token: 'renewed', user });
     let calls = 0;
     api.defaults.adapter = async config => {
@@ -63,6 +64,40 @@ describe('401 session ownership', () => {
     localStorage.setItem('token', siteToken);
     (siteAuthApi.session as jest.Mock).mockRejectedValue({ response: { status: 503 } });
     await rejectedRequest(); expect(logout).not.toHaveBeenCalled();
+  });
+  it('never replays an order when renewal switches the active website player', async () => {
+    localStorage.setItem('token', siteToken);
+    localStorage.setItem('user', JSON.stringify(user));
+    setSessionRenewedHandler(session => { localStorage.setItem('token', session.token); });
+    (siteAuthApi.session as jest.Mock).mockResolvedValue({ token: 'other-token', user: { ...user, id: 'other' } });
+    const adapter = jest.fn(async config => {
+      const response = { config, status: 401, statusText: 'Unauthorized', headers: {}, data: {} };
+      throw new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, undefined, response);
+    });
+    api.defaults.adapter = adapter;
+    await expect(api.post('/trading/order', {})).rejects.toThrow('Unauthorized');
+    expect(adapter).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem('token')).toBe('other-token');
+  });
+  it('retries both concurrent reads after a shared renewal of the same player', async () => {
+    localStorage.setItem('token', siteToken);
+    localStorage.setItem('user', JSON.stringify(user));
+    const renew = jest.fn(session => { localStorage.setItem('token', session.token); });
+    setSessionRenewedHandler(renew);
+    let complete!: (value: unknown) => void;
+    (siteAuthApi.session as jest.Mock).mockReturnValue(new Promise(resolve => { complete = resolve; }));
+    api.defaults.adapter = async config => {
+      const response = { config, status: 200, statusText: 'OK', headers: {}, data: config.url };
+      if (config.headers.Authorization === 'Bearer ' + siteToken) {
+        throw new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, undefined, { ...response, status: 401 });
+      }
+      return response;
+    };
+    const reads = Promise.all([api.get('/account'), api.get('/account/history')]);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    complete({ token: 'renewed', user });
+    expect((await reads).map(reply => reply.data)).toEqual(['/account', '/account/history']);
+    expect(renew).toHaveBeenCalledTimes(1);
   });
   it('logs out when the site itself confirms revocation', async () => {
     const logout = jest.fn(); setUnauthorizedHandler(logout);

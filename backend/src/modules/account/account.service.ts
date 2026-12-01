@@ -133,14 +133,17 @@ export class AccountService {
     }
 
     async setLeverage(userId: string, mode: string, leverage: number) {
-        const account = await this.getAccount(userId, mode);
         // SECURITY: 非数字（NaN/Infinity/字符串）会绕过比较并污染保证金计算，必须先校验有限性
         const lev = Number(leverage);
         if (!Number.isFinite(lev) || lev < 1 || lev > 3) {
             throw new BadRequestException('杠杆倍数必须是 1~3 之间的数字');
         }
-        account.leverage = lev;
-        return this.accountRepo.save(account);
+        // Do not save an account read before another cash operation, including a wage payment.
+        return this.engine.runExclusive(async () => {
+            const account = await this.getAccount(userId, mode);
+            account.leverage = lev;
+            return this.accountRepo.save(account);
+        });
     }
 
     // 交易复盘：个人 + 全局教训卡

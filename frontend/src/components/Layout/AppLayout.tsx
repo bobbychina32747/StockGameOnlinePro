@@ -9,6 +9,7 @@ import { MarketIndexBar } from '../Trading/MarketIndexBar';
 import { NoticeCenter } from './NoticeCenter';
 import { SettingsModal } from './SettingsModal';
 import { siteAuthApi } from '../../services/site-auth';
+import { tokenAlgorithm } from '../../services/token-kind';
 // Phase C: 顶栏行情条独立 memo 子组件（原 AppLayout 订阅整个 prices 对象 → 每 tick 全树重渲染）
 const TopBarTicker = memo(function TopBarTicker() {
   // Phase G-1: 示例标的简称走字典（行情数据里的股票全名仍来自后端，不在此翻译）
@@ -37,7 +38,9 @@ export function AppLayout() {
   // Phase G-1: 导航/状态区文案走 i18n 字典（默认 zh-CN，切换语言在设置面板）
   const { t } = useI18n();
   const user = useAuthStore((s) => s.user);
+  const siteAccount = useAuthStore((s) => tokenAlgorithm(s.token) === 'EdDSA');
   const logout = useAuthStore((s) => s.logout);
+  const [leaving, setLeaving] = useState(false);
   const latestNews = useUIStore((s) => s.latestNews);
   const navigate = useNavigate();
   const theme = useUIStore((s) => s.theme);
@@ -73,16 +76,22 @@ export function AppLayout() {
   }, [theme]);
 
   const handleLogout = async () => {
-    try {
-      await siteAuthApi.logout();
-    } catch (error: any) {
-      if (error.response?.status !== 401) {
-        useUIStore.getState().addNotification(t('layout.logout.error'), 'error');
-        return;
+    if (siteAccount) {
+      setLeaving(true);
+      try {
+        await siteAuthApi.logout();
+      } catch (error: any) {
+        if (error.response?.status !== 401) {
+          useUIStore.getState().addNotification(t('layout.logout.error'), 'error');
+          setLeaving(false);
+          return;
+        }
       }
+      const current = useAuthStore.getState();
+      if (current.user?.id !== user?.id || tokenAlgorithm(current.token) !== 'EdDSA') return;
     }
     logout();
-    navigate('/login');
+    navigate('/login', { replace: true });
   };
 
   return (
@@ -121,8 +130,8 @@ export function AppLayout() {
         </button>
         <div className="user-info">
           <span className="username">{user?.username}</span>
-          <button className="btn btn-ghost btn-sm" onClick={handleLogout}>
-            {t('layout.logout')}
+          <button className="btn btn-ghost btn-sm" onClick={handleLogout} disabled={leaving}>
+            {t(siteAccount ? 'layout.logout' : 'layout.logout.game')}
           </button>
         </div>
       </header>

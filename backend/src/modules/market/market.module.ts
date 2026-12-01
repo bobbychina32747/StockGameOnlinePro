@@ -4,12 +4,15 @@ import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { User } from '../../infrastructure/database/entities/user.entity';
+import { StockTip } from '../../infrastructure/database/entities/stock-tip.entity';
 
 import { BotModule } from '../bots/bot.module';
 
 import { MarketController } from './market.controller';
 import { MarketGateway } from './market.gateway';
 import { MarketService } from './market.service';
+import { StockTipsController } from './stock-tips.controller';
+import { StockTipsService } from './stock-tips.service';
 import { NewsService } from './news.service';
 import { FundModule } from '../fund/fund.module';
 
@@ -24,13 +27,13 @@ import { FundModule } from '../fund/fund.module';
             }),
         }),
         // Phase D: WS 握手校验 isActive 需要 User repo（autoLoadEntities 下 forFeature 全局可用）
-        TypeOrmModule.forFeature([User]),
+        TypeOrmModule.forFeature([User, StockTip]),
         // Phase G-2: 机器人玩家（算法盘）——挂在行情 tick 上驱动，走 OrderService 真实下单
         BotModule,
         FundModule,
     ],
-    controllers: [MarketController],
-    providers: [MarketGateway, MarketService, NewsService],
+    controllers: [MarketController, StockTipsController],
+    providers: [MarketGateway, MarketService, NewsService, StockTipsService],
     exports: [MarketService, NewsService],
 })
 export class MarketModule {}

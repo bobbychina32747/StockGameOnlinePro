@@ -22,6 +22,7 @@ export const zhCN = {
     'layout.settings': '设置',
     'layout.theme.toggle': '切换主题',
     'layout.logout': '退出站点账号',
+    'layout.logout.game': '退出游戏账号',
     'layout.logout.error': '退出失败，请稍后重试',
 
     // ─── 顶栏行情条（示例标的简称，行情数据里的全名仍由后端提供）───

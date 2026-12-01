@@ -34,9 +34,9 @@ export class RiskManagerService {
         return { ...(this.currentPrices || {}) };
     }
 
-    async recordDailyEquity(account, day) {
+    async recordDailyEquity(account, day, openingEquity?: number) {
         const history = this.equityHistory.get(account.id) || [];
-        const prevEquity = history.length > 0 ? history[history.length - 1].equity : Number(account.initialEquity);
+        const prevEquity = openingEquity ?? (history.length > 0 ? history[history.length - 1].equity : Number(account.initialEquity));
         const equity = Number(account.totalEquity);
         // FIX(P1): prevEquity=0（initialEquity 未初始化/赛季重置）时原式算出 ±Infinity 或 NaN，
         // 并被写进 equityHistory 与 daily_snapshots.dailyReturn，污染 VaR/sharpe → 除零口径记 0 收益
@@ -156,13 +156,14 @@ export class RiskManagerService {
                 title: `🎯 单票集中度 ${(positions.maxSingleRatio * 100).toFixed(0)}%`, desc: `第 ${day} 个交易日，单一持仓占总资产 ${(positions.maxSingleRatio * 100).toFixed(0)}%`, lesson: '鸡蛋别放一个篮子：①单一持仓建议 ≤ 总资产 50% ②分散到 2-3 个不相关行业 ③重仓单票时务必设止损',
             });
         }
+        const openingEquity = Number(account.dayStartEquity);
         account.peakEquity = Math.max(Number(account.peakEquity), Number(account.totalEquity));
         account.dailyPnl = Number(account.totalEquity) - Number(account.dayStartEquity);
         account.totalPnl = Number(account.totalEquity) - Number(account.initialEquity);
         account.dayStartEquity = Number(account.totalEquity);
         account.currentDay = day;
         await this.accountRepo.save(account);
-        await this.recordDailyEquity(account, day);
+        await this.recordDailyEquity(account, day, openingEquity);
         return account;
     }
 
@@ -284,12 +285,14 @@ export class RiskManagerService {
         const variance = returns.reduce((sum, r) => sum + (r - avgReturn) ** 2, 0) / returns.length;
         const volatility = Math.sqrt(variance * 252);
         const sharpeRatio = volatility > 0 ? (avgReturn * 252) / volatility : 0;
-        let peak = Number(account.initialEquity);
+        // Chain investment returns so historical drawdown is independent of later wage deposits.
+        let index = 1;
+        let peak = 1;
         let maxDrawdown = 0;
-        for (const h of history) {
-            if (h.equity > peak)
-                peak = h.equity;
-            const drawdown = (peak - h.equity) / peak;
+        for (const dailyReturn of returns) {
+            index *= 1 + dailyReturn;
+            peak = Math.max(peak, index);
+            const drawdown = (peak - index) / peak;
             if (drawdown > maxDrawdown)
                 maxDrawdown = drawdown;
         }

@@ -15,6 +15,8 @@ scripts/*
 !scripts/calendar-data.cjs
 !scripts/export-game-database.cjs
 !scripts/formal-backtest.cjs
+!scripts/migrate-account-work.cjs
+!scripts/migrate-stock-tips.cjs
 .env
 .env.game
 .env.site

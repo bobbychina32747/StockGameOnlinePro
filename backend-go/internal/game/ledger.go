@@ -344,7 +344,11 @@ func eventsFor(state object, market string, day float64) []any {
 		} else if row["type"] == "bearish" {
 			impact = -1
 		}
-		events = append(events, object{"id": fmt.Sprintf("news:%s:%d", str(row["publishedAt"]), index), "sequence": index, "market": market, "day": day, "kind": fallback(row["type"], "news"), "title": row["title"], "detail": fallback(row["description"], ""), "impact": impact, "time": nonzero(float64(timestamp(row["publishedAt"])), float64(time.Now().UnixMilli()))})
+		event := object{"id": fallback(row["id"], fmt.Sprintf("news:%s:%d", str(row["publishedAt"]), index)), "sequence": index, "market": market, "day": fallback(row["gameDay"], day), "kind": fallback(row["type"], "news"), "title": row["title"], "detail": fallback(row["description"], ""), "impact": impact, "time": nonzero(float64(timestamp(row["publishedAt"])), float64(time.Now().UnixMilli()))}
+		if row["storyId"] != nil {
+			event["storyId"], event["verification"], event["originDay"], event["symbol"] = row["storyId"], row["verification"], row["originDay"], row["targetedSymbol"]
+		}
+		events = append(events, event)
 	}
 	topics := fallback(obj(obj(state["markets"])[market])["hotTopics"], state["hotTopics"])
 	for index, item := range list(topics) {

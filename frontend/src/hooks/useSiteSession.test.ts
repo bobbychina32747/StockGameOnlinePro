@@ -6,15 +6,17 @@ jest.mock('../services/site-auth', () => ({ siteAuthApi: { session: jest.fn() } 
 const session = { token: 'new-token', user: { id: 'site-game-user', username: 'alice', role: 'user' } };
 beforeEach(() => { jest.clearAllMocks(); useAuthStore.getState().logout(); });
 
-it('waits for site authentication and restores the game session', async () => {
+it('restores the game session after choosing the site login', async () => {
   (siteAuthApi.session as jest.Mock).mockResolvedValue(session);
-  const hook = renderHook(() => useSiteSession()); expect(hook.result.current).toBe(false);
-  await waitFor(() => expect(hook.result.current).toBe(true)); expect(useAuthStore.getState().token).toBe('new-token');
+  const hook = renderHook(() => useSiteSession());
+  expect(siteAuthApi.session).not.toHaveBeenCalled();
+  await act(async () => { hook.result.current.chooseSite(); });
+  expect(useAuthStore.getState().token).toBe('new-token');
 });
 it('clears cached game auth when the site session is revoked', async () => {
   useAuthStore.getState().setAuth('old-token', session.user);
   (siteAuthApi.session as jest.Mock).mockRejectedValue({ response: { status: 401 } });
-  const hook = renderHook(() => useSiteSession()); await waitFor(() => expect(hook.result.current).toBe(true));
+  const hook = renderHook(() => useSiteSession()); await waitFor(() => expect(hook.result.current.ready).toBe(true));
   expect(useAuthStore.getState().token).toBeNull();
 });
 it('never restores a late response after logout', async () => {
@@ -23,13 +25,13 @@ it('never restores a late response after logout', async () => {
   (siteAuthApi.session as jest.Mock).mockReturnValue(new Promise(done => { resolve = done; }));
   const hook = renderHook(() => useSiteSession());
   await act(async () => { useAuthStore.getState().logout(); resolve(session); });
-  await waitFor(() => expect(hook.result.current).toBe(true)); expect(useAuthStore.getState().token).toBeNull();
+  await waitFor(() => expect(hook.result.current.ready).toBe(true)); expect(useAuthStore.getState().token).toBeNull();
 });
 it('clears previous-player assets when the site account changes', async () => {
   useAuthStore.getState().setAuth('old-token', { id: 'old-user', username: 'old', role: 'user' });
   useAccountStore.setState({ account: { cash: 123 }, positions: [{ symbol: 'old' }] });
   (siteAuthApi.session as jest.Mock).mockResolvedValue(session);
-  const hook = renderHook(() => useSiteSession()); await waitFor(() => expect(hook.result.current).toBe(true));
+  const hook = renderHook(() => useSiteSession()); await waitFor(() => expect(hook.result.current.ready).toBe(true));
   expect(useAccountStore.getState().account).toBeNull(); expect(useAccountStore.getState().positions).toEqual([]);
 });
 it('keeps password authentication on reload and window focus without a site cookie', async () => {
@@ -37,7 +39,7 @@ it('keeps password authentication on reload and window focus without a site cook
   useAuthStore.getState().setAuth(token, session.user);
   (siteAuthApi.session as jest.Mock).mockRejectedValue({ response: { status: 401 } });
   const hook = renderHook(() => useSiteSession());
-  await waitFor(() => expect(hook.result.current).toBe(true));
+  await waitFor(() => expect(hook.result.current.ready).toBe(true));
   await act(async () => { window.dispatchEvent(new Event('focus')); });
   expect(useAuthStore.getState().token).toBe(token);
   expect(siteAuthApi.session).not.toHaveBeenCalled();
@@ -47,7 +49,7 @@ it('does not replace a password login with an already signed-in site account', a
   useAuthStore.getState().setAuth(token, session.user);
   (siteAuthApi.session as jest.Mock).mockResolvedValue(session);
   const hook = renderHook(() => useSiteSession());
-  await waitFor(() => expect(hook.result.current).toBe(true));
+  await waitFor(() => expect(hook.result.current.ready).toBe(true));
   expect(useAuthStore.getState().token).toBe(token);
   expect(siteAuthApi.session).not.toHaveBeenCalled();
 });

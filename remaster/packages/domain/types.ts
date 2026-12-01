@@ -44,7 +44,10 @@ export interface Order {
 }
 export interface Trade { id: string; symbol: string; quantity: number; price: number; buyer: string; seller: string; buySide: Side; sellSide: Side; day: number; time: number; sequence: number }
 export interface LedgerEntry { id: string; reference: string; accountId: string; counterparty: string; amount: number; currency: MarketId; kind: string; day: number }
-export interface WorldEvent { id: string; sequence: number; market: MarketId; day: number; kind: string; title: string; detail: string; symbol?: string; impact: number; time: number }
+export interface WorldEvent {
+  id: string; sequence: number; market: MarketId; day: number; kind: string; title: string; detail: string; symbol?: string; impact: number; time: number;
+  storyId?: string; originDay?: number; verification?: 'unverified' | 'confirmed' | 'denied';
+}
 export interface Season { id: string; type: 'week' | 'fortnight' | 'month'; market: MarketId; startDay: number; endDay: number; entrants: Record<string, { initial: number; final?: number }>; finished: boolean }
 export interface World {
   schemaVersion: 2; version: number; sequence: number; seed: number; random: Record<string, number>;

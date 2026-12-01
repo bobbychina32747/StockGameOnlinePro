@@ -14,6 +14,10 @@ func (server *Server) readRoute(req *http.Request, session *Session, path string
 	switch {
 	case path == "state":
 		return server.ledger.snapshot(ctx, session)
+	case path == "work":
+		return server.up.call(ctx, "GET", "/api/account/work?mode="+market, token, "", "", nil)
+	case path == "stock-tips":
+		return server.up.call(ctx, "GET", "/api/market/stock-tips?mode="+market, token, "", "", nil)
 	case strings.HasPrefix(path, "commands/"):
 		return server.ledger.result(session.Principal.Owner, strings.TrimPrefix(path, "commands/"))
 	case strings.HasPrefix(path, "history/"):

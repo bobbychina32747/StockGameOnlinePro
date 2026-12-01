@@ -20,6 +20,7 @@ export const zhHant: Record<I18nKey, string> = {
     'layout.settings': '設定',
     'layout.theme.toggle': '切換主題',
     'layout.logout': '登出站點帳號',
+    'layout.logout.game': '登出遊戲帳號',
 
     // ─── 頂欄行情列（示例標的簡稱）───
     'ticker.t1': '芯瀾',

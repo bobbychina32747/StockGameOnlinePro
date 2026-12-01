@@ -1,4 +1,5 @@
 [
+  "account_work_shifts",
   "accounts",
   "achievements",
   "daily_snapshots",
@@ -6,6 +7,7 @@
   "dividend_snapshots",
   "fund_holdings",
   "fund_navs",
+  "game_stock_tips",
   "klines",
   "market_runtime_state",
   "orders",

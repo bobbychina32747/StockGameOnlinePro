@@ -1,5 +1,5 @@
-import { Routes, Route, Navigate } from 'react-router-dom';
-import { lazy, Suspense, type ReactNode } from 'react';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { lazy, Suspense, useRef, type ReactNode } from 'react';
 import { useAuthStore } from './store';
 import { AppLayout } from './components/Layout/AppLayout';
 import ErrorBoundary from './components/UI/ErrorBoundary';
@@ -13,25 +13,31 @@ const Transactions = lazy(() => import('./pages/Transactions/Transactions'));
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const token = useAuthStore((s) => s.token);
-  if (!token) return <Navigate to="/login" replace />;
+  const location = useLocation();
+  if (!token) return <Navigate to="/login" state={{ returnTo: location.pathname + location.search + location.hash }} replace />;
   return <>{children}</>;
 }
 
 export default function App() {
   const token = useAuthStore((s) => s.token);
-  const ready = useSiteSession();
-  if (!ready) return <div role="status">正在连接站点账号…</div>;
+  const playerId = useAuthStore((s) => s.user?.id);
+  const initialToken = useRef(token);
+  const location = useLocation();
+  const siteSession = useSiteSession(location.pathname);
+  const returnTo = location.state?.returnTo;
+  const destination = typeof returnTo === 'string' && /^\/(?!\/)/.test(returnTo) ? returnTo : '/';
+  if (!siteSession.ready && token && token === initialToken.current) return <div role="status">正在恢复游戏账号…</div>;
 
   return (
     <Suspense fallback={<div role="status" aria-live="polite">加载中…</div>}>
     <Routes>
-      <Route path="/login" element={token ? <Navigate to="/" replace /> : <Login />} />
+      <Route path="/login" element={token ? <Navigate to={destination} replace /> : <Login {...siteSession} />} />
       <Route
         path="/"
         element={
           <ProtectedRoute>
             <ErrorBoundary label="布局">
-              <AppLayout />
+              <AppLayout key={playerId} />
             </ErrorBoundary>
           </ProtectedRoute>
         }

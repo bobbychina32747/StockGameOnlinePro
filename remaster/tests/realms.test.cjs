@@ -15,8 +15,40 @@ test('region-locked sandbox rejects cross-region trades, history and transfers',
 test('one verified site identity binds one stable role per realm with unforgeable game sessions',async()=>{
  const server=await createApplication({port:0,database:':memory:',sandbox:true,authSandbox:false,tickMs:60000});
  const {privateKey,publicKey}=generateKeyPairSync('ed25519');const header=Buffer.from(JSON.stringify({alg:'EdDSA',kid:'fixture'})).toString('base64url');const now=Math.floor(Date.now()/1000);const payload=Buffer.from(JSON.stringify({iss:'https://bobbycn.cc',aud:'bobbycn.cc',sub:'fixture-user',sid:'fixture-session',iat:now,exp:now+300})).toString('base64url');const unsigned=header+'.'+payload;const siteToken=unsigned+'.'+sign(null,Buffer.from(unsigned),privateKey).toString('base64url');
- server.auth.request=async path=>{if(path.includes('jwks'))return {keys:[{...publicKey.export({format:'jwk'}),kid:'fixture',alg:'EdDSA'}]};if(path.includes('introspect'))return {active:true,sub:'fixture-user',sid:'fixture-session'};if(path.endsWith('/token'))return {token:siteToken};if(path.endsWith('/me'))return {username:'fixture-user'};if(path.endsWith('/site-session'))return {needsAccountSetup:true};throw Error('Unexpected fixture path');};
+ let linked=false;
+ const gameUser={id:'fixture-game-id',username:'Old player',isActive:true};
+ server.auth.request=async path=>{
+   if(path.includes('jwks'))return {keys:[{...publicKey.export({format:'jwk'}),kid:'fixture',alg:'EdDSA'}]};
+   if(path.includes('introspect'))return {active:true,sub:'fixture-user',sid:'fixture-session'};
+   if(path.endsWith('/login'))return {token:'synthetic-game-token'};
+   if(path.endsWith('/game-profile'))return {subject:linked?'site:fixture-user':'game:'+gameUser.id,user:gameUser};
+   if(path.endsWith('/token'))return {token:siteToken,tokenType:'Bearer',kid:'fixture'};
+   if(path.endsWith('/me'))return {id:'private-id',username:'fixture-user'};
+   if(path.endsWith('/site-session'))return linked?{token:siteToken,user:gameUser}:{needsAccountSetup:true};
+   if(path.endsWith('/site-link')){linked=true;return {token:siteToken,user:gameUser};}
+   throw Error('Unexpected fixture path');
+ };
+ const post=(path,body)=>fetch(server.url+'/api/v2/auth/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  try {
+  const old=await (await post('login',{username:'old-player',password:'synthetic-password',market:'HK'})).json();
+  const oldAccountId=accountId(old.owner,'HK'),oldCash=server.game.world.accounts[oldAccountId].cash;
+  const prompt=await post('site-session',{market:'HK'});
+  assert.equal(prompt.headers.get('set-cookie'),null);
+  assert.deepEqual(await prompt.json(),{needsRemasterAccount:true,mayLinkGameAccount:true,owner:'site:fixture-user:HK'});
+  assert.equal(server.repository.db.prepare('SELECT COUNT(*) n FROM role_owners WHERE subject=?').get('site:fixture-user').n,0);
+  // A pre-upgrade preview could leave this empty owner reservation behind.
+  server.repository.db.prepare('INSERT INTO role_owners(subject,market,owner) VALUES(?,?,?)').run('site:fixture-user','HK','site:fixture-user:HK');
+  const binding=await post('site-link',{username:'old-player',password:'synthetic-password'});
+  assert.equal(binding.headers.get('set-cookie'),null);
+  assert.deepEqual(await binding.json(),{success:true,needsRemasterAccount:true});
+  const restored=await (await post('site-session',{market:'HK'})).json();
+  assert.equal(restored.owner,old.owner);
+  assert.deepEqual(Object.keys(restored).sort(),['market','mode','name','owner','rememberMe','token']);
+  assert.notEqual(restored.token,siteToken);
+  assert.equal(server.game.world.accounts[oldAccountId].cash,oldCash);
+  const newRealm=await post('site-session',{market:'US'});
+  assert.equal(newRealm.headers.get('set-cookie'),null);
+  assert.deepEqual(await newRealm.json(),{needsRemasterAccount:true,mayLinkGameAccount:false,owner:'site:fixture-user:US'});
   const roles=[];const cookies=new Map();
   for(const market of ['CN','HK','US','CN']){const r=await fetch(server.url+'/api/v2/auth/site-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({market,createRemaster:true})});assert.equal(r.status,201);cookies.set(market,r.headers.get('set-cookie').split(';')[0]);roles.push(await r.json());}
   assert.equal(new Set(roles.map(r=>r.owner)).size,3);assert.equal(roles[0].owner,roles[3].owner);assert.notEqual(roles[0].token,siteToken);assert.equal(Object.values(server.game.world.accounts).filter(a=>a.actor==='player').length,3);
@@ -25,6 +57,8 @@ test('one verified site identity binds one stable role per realm with unforgeabl
   await fetch(server.url+'/api/v2/auth/logout',{method:'POST',headers:{Authorization:'Bearer '+roles[2].token}});assert.equal((await fetch(server.url+'/api/v2/state',{headers:{Authorization:'Bearer '+roles[0].token}})).status,200);assert.equal((await fetch(server.url+'/api/v2/state',{headers:{Authorization:'Bearer '+roles[2].token}})).status,401);
   assert.equal((await fetch(server.url+'/api/v2/state',{headers:{Authorization:'Bearer '+siteToken}})).status,401);
   assert.equal((await fetch(server.url+'/api/v2/auth/site-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({market:'INVALID',createRemaster:true})})).status,400);
+  await server.game.execute({kind:'create-player',owner:'game:unrelated:CN',name:'Separate player',market:'CN'},'create:game:unrelated:CN');
+  assert.throws(()=>server.auth.resolveOwner('site:fixture-user','CN','game:unrelated'),error=>error.getStatus()===409);
  }finally{await server.close();}
 });
 test('catalog upgrade preserves existing cash, positions and order history and only runs once',async()=>{

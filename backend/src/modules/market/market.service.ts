@@ -308,6 +308,8 @@ export class MarketService {
             }
             marketData.setTradingMinute?.(this[counterKey] || 0);
             this.engine.setMarketGameDay?.(market, marketData.gameDay);
+            const bulletin = await marketData.publishDueRumor?.(this[counterKey] || 0);
+            if (bulletin) this.gateway.broadcastNews(bulletin);
             // G-4: 细粒度阶段标签——看门狗报「卡在哪一步」时，粗粒度的 "CN" 不足以定位，
             // 这里把 tick 内每个可能长时间阻塞的 await 都标出来（行情生成/后处理/机器人/撮合/日初日终）
             this.tickStage = `${market}:generate`;
@@ -442,7 +444,7 @@ export class MarketService {
                     });
                 }
                 // P4 日间新闻错峰播报（generateDailyNews 不再内部即时广播）
-                const news = this.newsService.generateDailyNews(state.marketRegime, marketData.gameDay);
+                const news = this.newsService.generateDailyNews(state.marketRegime, marketData.gameDay, marketData);
                 if (news) {
                     this.logger.log(`📰 [` + market + `] ${news.title}`);
                     this.enqueueNews(market, news);
@@ -798,7 +800,10 @@ export class MarketService {
         // G-4: 暴露 tick 健康度（当前阶段/是否卡住/自愈次数）——"行情不动了"这类问题一眼可判：
         // processing=true 且 sinceMs 很大 = 某个阶段卡住；hungRecoveries 增长 = 看门狗已自愈过
         cn.tickHealth = this.getTickHealth();
-        cn.news = this.gateway.recentNews || [];
+        const rumors = [this.marketData, this.marketDataHK, this.marketDataUS]
+            .flatMap(engine => engine?.getRumorHistory?.() ?? []);
+        cn.news = [...(this.gateway.recentNews || []).filter(item => !item.storyId), ...rumors]
+            .sort((a, b) => String(b.publishedAt).localeCompare(String(a.publishedAt))).slice(0, 120);
         // 浅拷贝避免循环引用（markets.CN 不能引用 cn 自身）
         cn.markets = {
             CN: { ...cn },

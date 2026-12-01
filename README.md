@@ -21,6 +21,8 @@ A multiplayer stock-trading simulation with persistent accounts, three market re
 - Explore earnings, consensus surprises, dividends, macro releases, sector cycles, news, and order flow.
 - Use funds and margin, and short stocks where the realm permits it.
 - Compete in seasons, compare AI opponents, review performance, and test MA crossover, RSI reversal, and momentum strategies.
+- In Portfolio, work a 15-minute shift for 200 units of your realm currency once per local day. Collect your pay after the shift. The ledger tracks wages separately from trading profit. Season entrants pause shift work.
+- In Research, send another player in your realm a private bullish, bearish, or neutral view on a stock. Market Events also tracks fictional company rumors from the initial report to a later confirmation or denial.
 - Run a reproducible microstructure experiment: compare lump orders, TWAP, and an expected-volume VWAP schedule against a no-parent-order baseline with finite liquidity, delayed information, and inventory-sensitive market makers.
 - Use the workbench on desktop or mobile, with English, Simplified Chinese, or Traditional Chinese and dark/light themes.
 
@@ -104,6 +106,13 @@ FORMAL_CONTINUOUS_SIMULATION=false
 
 `DB_SYNCHRONIZE=true` initializes a local development database. Manage production schema changes through reviewed migrations instead.
 
+For an existing SQLite game ledger with synchronization disabled, back it up and apply both additive migrations from `backend/` before starting this version. Use the path to the game database in both commands.
+
+```sh
+node scripts/migrate-account-work.cjs --db /path/to/game.sqlite
+node scripts/migrate-stock-tips.cjs --db /path/to/game.sqlite
+```
+
 ```bash
 cd backend
 npm ci
@@ -124,7 +133,7 @@ npm run build
 npm run start:formal
 ```
 
-Open **[http://127.0.0.1:8321](http://127.0.0.1:8321)**. Select **Game account**, register, and choose a realm. The adapter connects to the backend at `http://127.0.0.1:8000` by default. Site-account login requires a configured identity service and trusted origins; it is not an automatic local SSO setup.
+Open **[http://127.0.0.1:8321](http://127.0.0.1:8321)**. Enter your game credentials or choose **Register game account**, then select your realm. **Use a site account** checks your site session and opens account setup if needed. The adapter connects to the backend at `http://127.0.0.1:8000` by default. Site sign-in requires a configured identity service and trusted origins.
 
 ### Verify the first local session
 

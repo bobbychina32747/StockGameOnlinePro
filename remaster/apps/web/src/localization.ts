@@ -59,6 +59,27 @@ Object.assign(english, {
  '事件 OFI':'Event OFI', '实验价格路径':'Experiment price paths', '实验流动性图表':'Experiment liquidity chart',
 });
 Object.assign(traditional, {潜:'潛',声:'聲',验:'驗',账:'帳',资:'資',产:'產',补:'補',单:'單',间:'間',迟:'遲',库:'庫',变:'變',报:'報',值:'值',预:'預',计:'計',观:'觀',测:'測',则:'則',簿:'簿',噪:'噪',价:'價',损:'損',衰:'衰',亏:'虧',双:'雙',险:'險',复:'復'});
+Object.assign(english, {
+  '使用站点账号':'Use a site account', '前往站点登录':'Sign in on the site', '正在检查站点登录状态…':'Checking your site session…',
+  '下一步：选择区服':'Continue to realm selection', '选择区服':'Choose a realm', '进入所选区服':'Enter this realm',
+  '创建区服角色并进入':'Create character and enter', '返回上一步':'Back', '返回游戏登录':'Back to game sign-in',
+  '关联游戏账号':'Connect a game account', '绑定已有游戏账号':'Link an existing game account', '绑定账号':'Link account',
+  '已有游戏进度？绑定原账号即可继续。':'Link your existing game account to continue your progress.',
+  '创建新游戏账号':'Create a new game account', '连接失败，请重试。':'Connection failed. Please try again.',
+  '密码最多为 72 个 UTF-8 字节。':'Your password can contain up to 72 UTF-8 bytes.',
+  '暂时无法恢复会话':'Unable to restore your session', '请检查连接后重试。':'Check your connection and try again.', '重试':'Try again'
+});
+Object.assign(traditional, {绑:'綁',择:'擇',选:'選',连:'連',创:'創',账:'帳',号:'號',录:'錄',迟:'遲',态:'態',复:'復',续:'續',进:'進',节:'節',达:'達',请:'請',试:'試',个:'個',检:'檢',区:'區',签:'簽',吗:'嗎',载:'載'});
+Object.assign(english,{
+  '做工赚工资':'Work for wages','每班报酬':'Pay per shift','每区每天一班，工资单独记账。':'One shift per realm per day. Wages are recorded separately.',
+  '开始工作':'Start shift','工作中':'On shift','领取工资':'Collect wages','工资已到账。下次开工时间':'Wages received. Next shift available',
+  '参赛期间暂停开工和领薪。':'Shift work and wage collection are paused while enrolled in a season.',
+  '私下交换观点':'Private stock tips','我的观点':'My outlook','收件人游戏名':'Recipient’s game username','发送给对方':'Send privately',
+  '看涨':'Bullish','观望':'Neutral','看跌':'Bearish','观点已发送':'Tip sent','暂无收发记录':'No tips sent or received yet.',
+  '待核实':'Unverified','已证实':'Confirmed','已澄清':'Denied','查看原传闻':'Read the original rumor',
+  '刷新':'Refresh','分钟':'min','股票':'Stock'
+});
+Object.assign(traditional,{赚:'賺',资:'資',报:'報',酬:'酬',账:'帳',领:'領',汇:'匯',发:'發',证:'證',实:'實',传:'傳',闻:'聞',观:'觀',趋:'趨',涨:'漲',换:'換',载:'載',暂:'暫',录:'錄',间:'間',单:'單',乐:'樂'});
 const keys=Object.keys(english).sort((a,b)=>b.length-a.length);
 export function translate(text:string,language=currentLanguage()):string {
   if(language==='zh-CN')return text;
