@@ -14,6 +14,7 @@ echarts.use([BarChart, CandlestickChart, LineChart, DataZoomComponent, GridCompo
 
 interface KlineData {
   time: Date;
+  sourceTime?: Date;
   open: number;
   high: number;
   low: number;
@@ -75,7 +76,7 @@ export function applyAdjustmentPure(bars: KlineData[], adjMode: 'none' | 'forwar
   const base = new Date(2024, 0, 1).getTime();
   const fNow = series[series.length - 1].factor || 1;
   return bars.map((b) => {
-    const day = Math.floor((new Date(b.time).getTime() - base) / 86400000);
+    const day = Math.floor((new Date(b.sourceTime ?? b.time).getTime() - base) / 86400000);
     let f = 1;
     for (const s of series) {
       if (s.day <= day) f = s.factor;

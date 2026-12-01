@@ -137,7 +137,8 @@ func (ledger *Ledger) history(ctx context.Context, session *Session, symbol, int
 	for _, item := range list(value) {
 		bar := obj(item)
 		stamp := timestamp(bar["time"])
-		day := math.Floor(float64(stamp-time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()) / 86400000)
+		sourceStamp := timestamp(fallback(bar["sourceTime"], bar["time"]))
+		day := math.Floor(float64(sourceStamp-time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()) / 86400000)
 		factor := 1.0
 		if adjusted {
 			for _, item := range list(stock["adjustmentSeries"]) {

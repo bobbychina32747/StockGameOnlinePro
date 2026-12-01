@@ -62,14 +62,16 @@ test('formal HTTP + real websocket use the old ledger for both login methods and
    else if(req.url==='/api/auth/site-session')result={token:siteToken,user:{id:'old-player',username:'老玩家'}};
    else if(req.url.includes('jwks.json'))result={keys:[{...pair.publicKey.export({format:'jwk'}),kid:'fixture',alg:'EdDSA'}]};
    else if(req.url.includes('introspect')){if(identityLimited){res.statusCode=429;result={message:'fixture rate limit'};}else result={active:true,sub:'site-player',sid:'site-session'};}
-   else if(req.url==='/api/market/stocks')result=stocks;
+   else if(req.url==='/api/market/stocks')result=stocks.map(s=>({...s,adjustmentSeries:[{day:32,factor:2}]}));
    else if(req.url==='/api/market/state')result=state;
    else if(req.url==='/api/fund')result=funds;
    else if(req.url==='/api/account/work?mode=CN')result=req.method==='GET'?{state:'available'}:{success:true,state:'working',action:body.action};
    else if(req.url==='/api/market/stock-tips?mode=CN')result=req.method==='GET'?{items:[]}:{success:true,receivedKey:body.requestId};
    else if(req.url.startsWith('/api/account/unified'))result={...raw,ledgerVersion:Date.now()};
    else if(req.url.startsWith('/api/trading/order')){orderPayload=body;result={success:true,order:{...raw.orders[0],clientOrderId:body.clientOrderId}};}
-   else if(req.url.startsWith('/api/market/klines'))result=[{time:'2024-02-01T02:00:00Z',open:12,high:13,low:11,close:12.34,volume:100}];
+   else if(req.url.startsWith('/api/market/klines'))result=[
+     {time:'2026-10-14T02:00:00Z',sourceTime:'2024-02-01T02:00:00Z',open:12,high:13,low:11,close:12.34,volume:100},
+     {time:'2026-10-15T02:00:00Z',open:12,high:13,low:11,close:12.34,volume:200000}];
    else {res.statusCode=404;result={message:'unexpected fixture route'};}
    res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));});
  await new Promise(resolve=>fixture.listen(0,'127.0.0.1',resolve));const app=await createUnifiedApplication({port:0,database:':memory:',identityBaseUrl:'http://127.0.0.1:'+fixture.address().port,siteIdentityBaseUrl:'http://127.0.0.1:'+fixture.address().port});let socket;
@@ -93,6 +95,9 @@ test('formal HTTP + real websocket use the old ledger for both login methods and
   const placed=await call('/commands',order,native.token,{'Idempotency-Key':'order-test-key'});assert.equal(placed.data.success,true);assert.equal(orderPayload.price,11.99);
   const other=await call('/history/H1?interval=day',undefined,native.token);assert.equal(other.status,400);
   const bars=(await call('/history/T1?interval=1m',undefined,native.token)).data;assert.equal(bars[0].open,1200);assert.equal(bars[0].close,1234);
+  const adjusted=(await call('/history/T1?interval=1m&adjusted=true',undefined,native.token)).data;
+  assert.equal(adjusted[0].time,Date.parse('2026-10-14T02:00:00Z'));assert.equal(adjusted[0].day,31);
+  assert.deepEqual(adjusted.map(b=>[b.open,b.volume]),[[1200,100],[2400,200000]]);
   assert.equal(seen.some(path=>path.includes('create-player')),false);
   const repeated=await call('/commands',order,site.token,{'Idempotency-Key':'order-test-key'});assert.deepEqual(repeated.data,placed.data);
   identityLimited=true;assert.equal((await call('/state',undefined,site.token)).status,429);identityLimited=false;

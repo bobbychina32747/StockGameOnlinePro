@@ -13,7 +13,7 @@ import * as market_utils_1 from '../../common/market-utils';
 import * as market_maker_1 from './market-maker';
 import * as fundamentals_1 from './fundamentals';
 import * as ai_opponents_1 from './ai-opponents';
-import { gameTradingTime, tradingMinutesFor, realTradingTime, exchangeTime, exchangeParts, exchangeSessions, completedTradingDates } from '../../common/data/trading-calendar';
+import { gameTradingTime, tradingMinutesFor, realTradingTime, exchangeTime, exchangeParts, exchangeSessions, completedTradingDates, realMarketClock, isExchangeTradingDate } from '../../common/data/trading-calendar';
 import { calibratedShock, heavyTail, unifiedInstruments, intrabarRange } from '../../common/unified-market';
 import { HISTORY_CACHE_LIMITS, restoreHistoryCache, persistCandleBatches } from './history-cache';
 import { aiEntryScore, aiPolicyDirection, aiPortfolioRisk } from './ai-risk-policy';
@@ -21,6 +21,7 @@ import { dailyFactorDrift, dailyValueDrift } from './price-drift';
 import { MarketRuntimeStore, encodeAiLedger, decodeAiLedger } from './runtime-state';
 import { calibratedVolume, modeledFloatShares, eventVolumeIncrement } from '../../common/volume-model';
 import { fiveMinuteHistory } from './candle-aggregation';
+import { archiveCalendar, type ArchiveJoin } from './archive-calendar';
 import { issueRumor, resolveRumor, type RumorArchive, type RumorBulletin } from './rumor-news';
 
 // R5-⑧ 做市商库存风控阈值（每个做市商 / 每只标的的净库存上下限，单位：股）：
@@ -410,7 +411,7 @@ export class MarketDataService {
             this.macroEvents.push({ ...def, dueDay: def.offset + Math.floor(Math.random() * 5) });
         }
         // S1 历史持久化：若 klines 表已有历史则恢复，否则生成 30 天初始历史并落库
-        // Historical repair must run offline; startup only reads the bounded cache.
+        // Restore the bounded cache with original timestamps for settlement and snapshots.
         // 三服务器：仅加载本市场的 K 线（原实现全表加载×3，277MB 库会产生数 GB 级瞬时内存峰值）
         const ownSymbols = [...this.stocks.keys()];
         const historyCount = await restoreHistoryCache(this.klineRepo, ownSymbols,
@@ -456,6 +457,15 @@ export class MarketDataService {
         // P1 全生命周期历史：补齐上市日至 30 天窗口前的日线历史（周/月线由日线聚合，只落库一次）
         await this.seedUnifiedHistory();
         await this.generatePreHistoryForAll();
+        if (historyCount && (this.calendarState.date || options.calendarNow)) {
+            let session = this.calendarState.date;
+            if (!session) {
+                const clock = realMarketClock(this.market as any, options.calendarNow);
+                session = isExchangeTradingDate(this.market as any, clock.date) && !clock.sessionClosed
+                    ? clock.date : clock.nextOpen && exchangeParts(this.market as any, new Date(clock.nextOpen)).date;
+            }
+            if (session) this.prepareArchiveCalendar(session, !!this.calendarState.date);
+        }
         // 恢复/生成后：确保最新价格作为开盘基准
         for (const st of this.stocks.values()) {
             const last = st.klineDaily[st.klineDaily.length - 1];
@@ -514,6 +524,7 @@ export class MarketDataService {
             if (current1min) byTime.delete(new Date(current1min.time).getTime());
             st.kline1min = [...byTime.values()].sort((a: any,b: any) => a.time - b.time).slice(-HISTORY_CACHE_LIMITS['1min']);
             if (current5min) st.kline5min = (st.kline5min || []).filter(bar => new Date(bar.time).getTime() !== new Date(current5min.time).getTime());
+            if (currentDaily) st.klineDaily = (st.klineDaily || []).filter(bar => +new Date(bar.time) !== +new Date(currentDaily.time));
             st.current1min = decodeBar(current1min); st.current5min = decodeBar(current5min); st.currentDaily = decodeBar(currentDaily);
             // Older builds overwrote the displayed previous close at settlement.
             // Recover it only when a completed daily bar proves the calendar date.
@@ -1649,7 +1660,12 @@ export class MarketDataService {
         return Math.min(1, Math.max(0, (days - 1) / 5));
     }
     // S2 交易时段时间映射：0-119 → 9:30-11:30；120-239 → 13:00-15:00（真实A股时段）
-    calendarState: {date?:string;closedDate?:string;processedMinute?:string;initializedDay?:number;lastAuctionDay?:number;closing?:{day:number;prices:Record<string,number>;advanced:boolean}} = {};
+    calendarState: {date?:string;closedDate?:string;processedMinute?:string;initializedDay?:number;lastAuctionDay?:number;closing?:{day:number;prices:Record<string,number>;advanced:boolean};archiveJoin?:ArchiveJoin} = {};
+    private archive: ReturnType<typeof archiveCalendar>;
+    private prepareArchiveCalendar(session: string, remember = true) {
+        this.archive = archiveCalendar(this.market as any, this.stocks.values(), session, this.gameDay, this.calendarState.archiveJoin);
+        if (remember && this.archive) this.calendarState.archiveJoin = this.archive.join;
+    }
     applyCalendarNightShock(impact: number) {
         for(const stock of this.stocks.values())if(stock.pendingCalendarOpen>0){
             let price=Math.max(.5,stock.pendingCalendarOpen*(1+impact));
@@ -1664,7 +1680,13 @@ export class MarketDataService {
         for(const [symbol,stock] of this.stocks) {
             for(const [timeframe,key,history] of [['1min','current1min','kline1min'],['5min','current5min','kline5min'],['daily','currentDaily','klineDaily']]) {
                 const bar=stock[key];
-                if(bar){stock[history].push(bar);if(this.klineRepo?.create)rows.push(this.klineRepo.create({symbol,timeframe,...bar}));stock[key]=null;}
+                if (bar) {
+                    const saved = stock[history], last = saved[saved.length-1];
+                    if (last && +new Date(last.time) === +new Date(bar.time)) saved.pop();
+                    saved.push(bar);
+                    if (this.klineRepo?.create) rows.push(this.klineRepo.create({symbol,timeframe,...bar}));
+                    stock[key] = null;
+                }
             }
             if(stock.pendingCalendarPrevClose>0){stock.prevClose=stock.pendingCalendarPrevClose;delete stock.pendingCalendarPrevClose;}
             if(stock.pendingCalendarOpen>0){stock.price=stock.pendingCalendarOpen;delete stock.pendingCalendarOpen;}
@@ -1672,6 +1694,7 @@ export class MarketDataService {
             stock.dayVolume=0;stock.dayAmount=0;stock.prevTickPrice=stock.price;
         }
         if(rows.length)await persistCandleBatches(this.klineRepo,rows);
+        if (!this.calendarState.date) this.prepareArchiveCalendar(date);
         this.calendarState.date=date;
     }
     tradingTime(day, minute) {
@@ -1835,6 +1858,7 @@ export class MarketDataService {
             const n = needDates.length;
             const drift = n > 0 ? Math.pow(Math.max(0.05, target) / Math.max(0.05, startPrice), 1 / n) - 1 : 0;
             const sigmaDaily = Math.min(0.05, Math.max(0.008, Number(cfg && cfg.sigma || 0.02) * 3));
+            const dailyVolume = (stock.baseVolume || 8000) * tradingMinutesFor(this.market);
             let prev = startPrice;
             const bars = [];
             for (const dt of needDates) {
@@ -1843,7 +1867,7 @@ export class MarketDataService {
                 const close = Math.max(0.1, open * (1 + ret));
                 const high = Math.max(open, close) * (1 + Math.abs(this.randn()) * sigmaDaily * 0.5);
                 const low = Math.min(open, close) * (1 - Math.abs(this.randn()) * sigmaDaily * 0.5);
-                const vol = Math.round((stock.baseVolume || 8000) * (0.5 + Math.random()));
+                const vol = Math.round(dailyVolume * (0.5 + Math.random()));
                 bars.push({ time: dt, open: Number(open.toFixed(2)), high: Number(high.toFixed(2)), low: Number(low.toFixed(2)), close: Number(close.toFixed(2)), volume: vol });
                 prev = close;
             }
@@ -2335,6 +2359,16 @@ export class MarketDataService {
         const stock = this.stocks.get(symbol);
         if (!stock)
             return [];
+        const withCurrent = (history, current) => {
+            const bars = [...history];
+            if (current) {
+                const last = bars[bars.length - 1];
+                if (last && +new Date(last.time) === +new Date(current.time)) bars.pop();
+                bars.push(current);
+            }
+            return bars;
+        };
+        const project = (bars, daily) => this.archive ? bars.map(bar => this.archive.project(symbol, bar, daily)) : bars;
         const agg = (bars, group) => {
             const out = [];
             let cur = null;
@@ -2343,7 +2377,8 @@ export class MarketDataService {
                 if (!cur || cur.g !== g) {
                     if (cur)
                         out.push(cur.bar);
-                    cur = { g, bar: { time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume } };
+                    cur = { g, bar: { time: b.time, ...(b.sourceTime ? {sourceTime: b.sourceTime} : {}),
+                        open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume } };
                 }
                 else {
                     cur.bar.high = Math.max(cur.bar.high, b.high);
@@ -2356,50 +2391,31 @@ export class MarketDataService {
                 out.push(cur.bar);
             return out;
         };
-        let klines;
-        let current;
         switch (timeframe) {
             case '1min':
-                klines = [...stock.kline1min];
-                current = stock.current1min;
-                break;
+                return project(withCurrent(stock.kline1min, stock.current1min), false);
             case '5min':
-                return fiveMinuteHistory([...stock.kline5min, ...(stock.current5min ? [stock.current5min] : [])],
-                    [...stock.kline1min, ...(stock.current1min ? [stock.current1min] : [])]);
-            case '60min':
-                // 60 分钟：按小时聚合（09:30 起始，跨午休按自然小时）
-                {
-                    const src = [...stock.kline1min];
-                    if (stock.current1min)
-                        src.push(stock.current1min);
-                    const hourKey = (t) => { const d = new Date(t); return d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate() + '-' + d.getHours(); };
-                    return agg(src, hourKey);
-                }
+                return project(fiveMinuteHistory(withCurrent(stock.kline5min, stock.current5min),
+                    withCurrent(stock.kline1min, stock.current1min)), false);
+            case '60min': {
+                const minutes = project(withCurrent(stock.kline1min, stock.current1min), false);
+                return agg(minutes, time => Math.floor(+new Date(time) / 3_600_000));
+            }
             case 'daily':
-                klines = [...stock.klineDaily];
-                current = stock.currentDaily;
-                break;
+                return project(withCurrent(stock.klineDaily, stock.currentDaily), true);
             case 'weekly':
-                // 周线：按 ISO 周聚合 daily
-                {
-                    const src = [...stock.klineDaily];
-                    if (stock.currentDaily)
-                        src.push(stock.currentDaily);
-                    const weekKey = (t) => { const d = new Date(t); const day = (d.getDay() + 6) % 7; const base = new Date(d); base.setDate(d.getDate() - day); return base.getFullYear() + '-' + (base.getMonth() + 1) + '-' + base.getDate(); };
-                    return agg(src, weekKey);
-                }
-            case 'monthly':
-                {
-                    const src = [...stock.klineDaily];
-                    if (stock.currentDaily)
-                        src.push(stock.currentDaily);
-                    const monthKey = (t) => { const d = new Date(t); return d.getFullYear() + '-' + (d.getMonth() + 1); };
-                    return agg(src, monthKey);
-                }
+            case 'monthly': {
+                const daily = project(withCurrent(stock.klineDaily, stock.currentDaily), true);
+                return agg(daily, time => {
+                    const date = new Date(time);
+                    const civil = this.calendarState.date || this.archive
+                        ? Date.parse(exchangeParts(this.market as any, date).date)
+                        : Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+                    // 1970-01-05 was a Monday.
+                    return timeframe === 'weekly' ? Math.floor((civil / 86_400_000 - 4) / 7) : new Date(civil).toISOString().slice(0, 7);
+                });
+            }
         }
-        if (current)
-            klines.push(current);
-        return klines;
     }
     // 单市场状态快照的显式契约：后三个字段由 market.service 聚合三市场状态时附加（见 MarketService.getState）
     getState(): MarketStateSnapshot {

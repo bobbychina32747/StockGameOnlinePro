@@ -29,4 +29,12 @@ describe('ChartPanel 复权（applyAdjustmentPure）', () => {
   it('同一份输入在相同 adjMode 下结果稳定（可安全作为 useMemo 依赖的纯函数）', () => {
     expect(applyAdjustmentPure(BARS, 'forward', STOCK)).toEqual(applyAdjustmentPure(BARS, 'forward', STOCK));
   });
+
+  it('旧线对齐到十月后沿用原交易日复权', () => {
+    const time = new Date('2026-10-09T12:00:00');
+    const bars = BARS.map(b => ({ ...b, sourceTime: b.time, time }));
+    const adjusted = applyAdjustmentPure(bars, 'forward', STOCK);
+    expect(adjusted.map(b => b.open)).toEqual([10, 15]);
+    expect(adjusted.map(b => b.time)).toEqual([time, time]);
+  });
 });

@@ -76,8 +76,8 @@ function chartFixture(page='trade'){
  const effects=[],timers=[],writes=[],requests=[],cached=[];let stateIndex=0,nullRefs=0;
  const bars=[{time:Date.UTC(2026,9,29,2),open:1000,high:1002,low:999,close:1001,volume:100}];
  const refs=[];let previous={dataZoom:[{start:20,end:80}],legend:[{selected:{MA5:false}}]};
- const chart={getOption:()=>previous,setOption:option=>{writes.push(option);previous=option;},resize(){},dispose(){}};
- const react={useEffect:fn=>effects.push(fn),useRef:value=>{const ref={current:value===null&&nullRefs++===0?{}:value};refs.push(ref);return ref;},useState:value=>{const index=stateIndex++;return [index===3?{key:'HK:H1:day:false',bars}:value,()=>{}];}};
+ const chart={getOption:()=>previous,getHeight:()=>400,setOption:option=>{writes.push(option);previous=option;},resize(){},dispose(){}};
+ const react={useEffect:fn=>effects.push(fn),useRef:value=>{const ref={current:value===null&&nullRefs++===0?{}:value};refs.push(ref);return ref;},useState:value=>{const index=stateIndex++;return [index===3?{...value,bars}:value,()=>{}];}};
  const transport={useSession:()=>({principal:profile}),peekCachedCandles:()=>[],cachedCandles:async()=>[],cacheCandles:async(...args)=>cached.push(args),request:(_path,_body,_headers,signal)=>{const d=deferred();requests.push({...d,signal});return d.promise;}};
  const {Chart}=loadSource('Chart.tsx',{'react':react,'react/jsx-runtime':{jsx:()=>null,jsxs:()=>null},'./localization':{translate:t=>t},'./transport':transport,'./workspace':{useWorkspace:()=>({theme:'dark',upIsRed:true,reducedMotion:false,language:'en',market:'HK',page})},'./ui':{useTranslate:()=>t=>t,Empty:()=>null},'echarts/core':{use(){},init:()=>chart},'echarts/charts':{},'echarts/components':{},'echarts/renderers':{}},{ResizeObserver:class{observe(){}disconnect(){}},setInterval:fn=>{timers.push(fn);return timers.length;},clearInterval(){}});
  Chart({symbol:'H1'});
@@ -162,6 +162,26 @@ test('chart refresh retains the legend selection and zoom for the same stock and
  f.effects[2]();const option=f.writes.at(-1);
  assert.equal(option.legend.selected?.MA5,false);
  assert.equal(option.dataZoom[0].start,20);assert.equal(option.dataZoom[0].end,80);
+});
+
+test('archived and live volumes share their price dates and keep exact tooltips at very different scales',()=>{
+ const f=chartFixture(), first=f.bars[0];
+ f.bars.splice(0,1,...[0,1,18225,6241834].map((volume,i)=>({...first,volume,time:Date.UTC(2023+i,9,8)})));
+ f.effects[1]();f.effects[2]();
+ const option=f.writes.at(-1),volume=option.series.find(s=>s.name==='Volume');
+ assert.equal(new Set(option.xAxis[0].data).size,4);
+ assert.deepEqual(option.xAxis[0].data,option.xAxis[1].data);
+ assert.match(option.legend.formatter('Volume'),/log/);
+ const heights=volume.data.map(item=>item.value);
+ assert.equal(heights[0],0);
+ assert.ok(heights[1]>0 && heights[2]>heights[1] && heights[3]>heights[2]);
+ assert.equal(volume.tooltip.valueFormatter(heights[2],2),'18,225');
+ assert.equal(volume.tooltip.valueFormatter(heights[3],3),'6,241,834');
+ f.bars.splice(0,4,{...first,volume:80},{...first,volume:150,time:first.time+86400000});
+ f.effects[2]();
+ const linear=f.writes.at(-1);
+ assert.doesNotMatch(linear.legend.formatter('Volume'),/log/);
+ assert.deepEqual(Array.from(linear.series.find(s=>s.name==='Volume').data,item=>item.value),[80,150]);
 });
 
 test('history polling stops when the trading page is hidden',()=>{

@@ -253,7 +253,10 @@ func (fixture *upstreamFixture) handle(w http.ResponseWriter, req *http.Request)
 		raw["ledgerVersion"] = fixture.version.Add(1)
 		result = raw
 	case "/api/market/klines":
-		result = []any{object{"time": "2026-10-15T02:00:00Z", "open": 12, "close": 12.34, "high": 13, "low": 11, "volume": 100}}
+		result = []any{
+			object{"time": "2026-10-14T02:00:00Z", "sourceTime": "2024-02-01T02:00:00Z", "open": 12, "close": 12.34, "high": 13, "low": 11, "volume": 100},
+			object{"time": "2026-10-15T02:00:00Z", "open": 12, "close": 12.34, "high": 13, "low": 11, "volume": 200000},
+		}
 	case "/api/market/orderbook":
 		result = object{"bids": []any{object{"price": 12, "qty": 100}}, "asks": []any{object{"price": 12.5, "size": 200}}}
 	case "/api/trading/order":
@@ -488,6 +491,25 @@ func TestHTTPIdentityLedgerCommandsAndIsolation(t *testing.T) {
 	status, _ = call(t, client, server.URL, "state", "GET", siteToken, nil, nil)
 	if status != 401 {
 		t.Fatal("disabled identity accepted", status)
+	}
+}
+
+func TestArchiveTimeAndDividendDay(t *testing.T) {
+	fixture := newFixture(t)
+	stock := obj(fixture.cases[0].Stocks[0])
+	stock["adjustmentSeries"] = []any{object{"day": 32, "factor": 2}}
+	app := newTestApp(t, fixture.server.URL, ":memory:")
+	value, err := app.ledger.history(context.Background(), &Session{Principal: fixture.cases[0].Principal}, str(stock["symbol"]), "day", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bars := list(value)
+	if len(bars) != 2 {
+		t.Fatal(bars)
+	}
+	old, live := obj(bars[0]), obj(bars[1])
+	if old["time"] != timestamp("2026-10-14T02:00:00Z") || num(old["day"]) != 31 || num(old["open"]) != 1200 || num(live["open"]) != 2400 || num(old["volume"]) != 100 || num(live["volume"]) != 200000 {
+		t.Fatal(bars)
 	}
 }
 func TestConcurrentAndInterruptedCommands(t *testing.T) {

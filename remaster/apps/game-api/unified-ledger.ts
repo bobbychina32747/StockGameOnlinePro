@@ -108,7 +108,7 @@ export class UnifiedLedger {
     const bars=await this.auth.forward(token,`/api/market/klines?symbol=${encodeURIComponent(symbol)}&timeframe=${timeframe}`);
     const stock=(await this.publicData(token)).stocks.find(row=>row.symbol===symbol);
     return bars.map((bar:any)=>{
-      const time=Date.parse(bar.time),day=Math.floor((time-Date.UTC(2024,0,1))/86400000);
+      const time=Date.parse(bar.time),day=Math.floor((Date.parse(bar.sourceTime ?? bar.time)-Date.UTC(2024,0,1))/86400000);
       const factor=adjusted?num(stock?.adjustmentSeries?.filter((row:any)=>row.day<=day).at(-1)?.factor)||1:1;
       return {time,day,open:Math.round(cents(bar.open)*factor),close:Math.round(cents(bar.close)*factor),high:Math.round(cents(bar.high)*factor),low:Math.round(cents(bar.low)*factor),volume:num(bar.volume)};
     });

@@ -81,7 +81,7 @@ export class MarketController {
         const bars = raw.map(bar => {
             const time = new Date(bar.time).getTime();
             const cents = value => Math.round((Number(value) || 0) * 100);
-            return { time, day: Math.floor((time - Date.UTC(2024, 0, 1)) / 86400000),
+            return { time, day: Math.floor((new Date(bar.sourceTime ?? bar.time).getTime() - Date.UTC(2024, 0, 1)) / 86400000),
                 open: cents(bar.open), close: cents(bar.close), high: cents(bar.high), low: cents(bar.low), volume: Number(bar.volume) || 0 };
         });
         try { return backtest(body.symbol, bars.slice(0, -1), body.strategy, 20261010); }
