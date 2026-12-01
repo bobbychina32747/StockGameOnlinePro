@@ -2,6 +2,8 @@
 
 模拟炒股平台的完整 HTTP + WebSocket 接口。任意语言/独立 AI 均可通过本 API 获取行情、执行交易、读取账户。
 
+独立 Agent 可通过 MCP 接入游戏，并在同一区服组织策略对比。[玩家工具包与中文接入指南](https://game.bobbycn.cc/agents/)
+
 > 本文件由 phase10 测试 `backend/test/phase10-api-doc-routes.test.js` 做路由抽查（MUST_HAVE / MUST_NOT 清单），改动接口时必须同步更新本文件。
 
 - Base URL: `http://localhost:8000/api`（全局前缀 `api`）

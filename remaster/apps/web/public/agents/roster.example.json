@@ -1,0 +1,13 @@
+{
+  "market": "HK",
+  "players": [
+    {
+      "label": "动量策略",
+      "env": "MOMENTUM"
+    },
+    {
+      "label": "均值回归",
+      "env": "REVERSION"
+    }
+  ]
+}
