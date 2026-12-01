@@ -1490,3 +1490,6 @@ body.density-compact .info-row { padding: 2px 0; }
 .login-alternatives { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
 .login-alternatives button { background: none; border: none; color: var(--color-brand); font: inherit; cursor: pointer; padding: 4px 0; }
 .login-card .login-secondary { margin: 16px 0 0; }
+.login-realm-picker { display: flex; flex-wrap: wrap; gap: 12px; padding: 0; border: 0; margin: 0 0 18px; }
+.login-realm-picker legend { margin-bottom: 6px; }
+.login-realm-picker label { display: inline-flex; align-items: center; gap: 5px; min-height: 40px; cursor: pointer; }

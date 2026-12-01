@@ -27,7 +27,7 @@ Both identity URLs must be explicit HTTP(S) service origins. Missing site config
 ## Identity protocol
 
 1. The game extracts only the opaque `sid` cookie or explicit session Bearer token.
-2. The site's guarded `POST /api/auth/identity/session-context` returns a minimal current session and short Ed25519 access token. The game validates subject/session consistency, issuer, audience, expiry, status and the absence of third-party `client_id` before creating or binding a game user.
+2. The site's guarded `POST /api/auth/identity/session-context` returns the session and a short Ed25519 access token. On sites that return 404 or 405 for this route, the game uses the existing authenticated `POST /api/auth/identity/token` and `GET /api/auth/identity/me` routes with the same session. It matches the profile ID to the token subject, checks status, issuer, audience, session and expiry, and rejects third-party tokens. Authentication failures and outages propagate to the caller.
 3. Each site-token authorization asks the issuer's existing `introspect` endpoint to verify the signature and revocation state. Subject, session and expiry must match the exact token. No positive-active cache is added.
 4. Account creation and binding retain the game origin allowlist, transaction, unique mapping and password-proof requirements. Repeated site login does not create another account or grant starting funds again.
 

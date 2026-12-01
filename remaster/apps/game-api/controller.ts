@@ -48,7 +48,7 @@ export class GameController {
     if (this.auth.config.sandbox) throw new BadRequestException('沙盒与站点账户隔离，请使用沙盒账户');
     const status = await this.auth.siteStatus(String(request.headers.cookie ?? ''));
     // The standalone engine can create a realm role without a legacy game account.
-    return {...status,needsAccountSetup:false};
+    return {...status,needsAccountSetup:false,...(status.needsAccountSetup ? {mayLinkGameAccount:true} : {})};
   }
   @Post('auth/site-session') async siteSession(@Body() body:any,@Req() request:any,@Res({passthrough:true}) response:any) {
     const market=this.realm(body?.market);

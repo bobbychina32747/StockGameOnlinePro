@@ -6,7 +6,7 @@ import { base } from './base';
 import './login.css';
 
 type Entry = 'game' | 'register' | 'site' | 'site-create' | 'role-create';
-type Screen = 'game' | 'register' | 'site-check' | 'site-signin' | 'site-error' | 'setup' | 'link' | 'realm';
+type Screen = 'game' | 'register' | 'site-check' | 'site-signin' | 'site-error' | 'link' | 'realm';
 const markets: Record<MarketId, string> = {CN:'中国区', HK:'香港区', US:'美国区'};
 const returnIntent = 'rgp.site-login-return';
 
@@ -67,7 +67,7 @@ export function Login({sandbox, canRemember}: {sandbox:boolean; canRemember:bool
 }
 
 function AccountLogin({canRemember}: {canRemember:boolean}) {
-  const [screen, setScreen] = useState<Screen>(() => sessionStorage.getItem(returnIntent) ? 'site-check' : 'game');
+  const [screen, setScreen] = useState<Screen>('site-check');
   const [entry, setEntry] = useState<Entry>('game');
   const [realm, setRealm] = useState<MarketId | null>(null);
   const [username, setUsername] = useState('');
@@ -92,11 +92,11 @@ function AccountLogin({canRemember}: {canRemember:boolean}) {
     setPassword(''); setConfirm(''); setUsername(''); setSiteName('');
     navigate(next);
   }
-  function chooseRealm(flow: Entry) {
+  function chooseRealm(flow: 'game' | 'register') {
     setEntry(flow);
     setMayLinkGameAccount(false);
     if (!realm || flow !== entry) {
-      setRealm(flow === 'register' || flow === 'site-create' ? null : recentRealm());
+      setRealm(flow === 'register' ? null : recentRealm());
     }
     navigate('realm');
   }
@@ -107,8 +107,10 @@ function AccountLogin({canRemember}: {canRemember:boolean}) {
       if (controller.signal.aborted) return;
       sessionStorage.removeItem(returnIntent);
       setSiteName(status.name || '');
-      if (status.needsAccountSetup) setScreen('setup');
-      else chooseRealm('site');
+      setEntry(status.needsAccountSetup ? 'site-create' : 'site');
+      setMayLinkGameAccount(status.needsAccountSetup !== false || status.mayLinkGameAccount === true);
+      setRealm(recentRealm());
+      setScreen('realm');
     }).catch(failure => {
       if (controller.signal.aborted) return;
       if (failure instanceof ApiError && failure.status === 401) {
@@ -138,16 +140,15 @@ function AccountLogin({canRemember}: {canRemember:boolean}) {
       if (screen === 'link') {
         await siteLink(username.trim(), password);
         setUsername(''); setPassword('');
-        if (entry === 'role-create') {
-          setEntry('site'); setMayLinkGameAccount(false); navigate('realm');
-        } else chooseRealm('site');
+        setEntry('site'); setMayLinkGameAccount(false); navigate('realm');
       } else if (screen === 'realm' && realm) {
         if (entry === 'game' || entry === 'register') {
           await gameCredentials(username.trim(), password, realm, entry === 'register', remember);
         } else {
-          const result = await siteSession(entry === 'site-create', entry === 'site-create' || entry === 'role-create', realm, remember);
-          if ('needsAccountSetup' in result) navigate('setup');
-          if ('needsRemasterAccount' in result) {
+          const result = await siteSession(entry === 'site-create', mayLinkGameAccount || entry === 'role-create', realm, remember);
+          if ('needsAccountSetup' in result) {
+            setEntry('site-create'); setMayLinkGameAccount(true);
+          } else if ('needsRemasterAccount' in result) {
             setEntry('role-create');
             setMayLinkGameAccount(result.mayLinkGameAccount === true);
             navigate('realm');
@@ -166,13 +167,12 @@ function AccountLogin({canRemember}: {canRemember:boolean}) {
 
   const titles: Record<Screen,string> = {
     game:'游戏账号登录', register:'注册游戏账号', 'site-check':'站点账号登录', 'site-signin':'站点账号登录',
-    'site-error':'站点账号登录', setup:'关联游戏账号', link:'绑定已有游戏账号', realm:'选择区服'
+    'site-error':'站点账号登录', link:'绑定已有游戏账号', realm:'选择区服'
   };
   function back() {
-    if (screen === 'link') { setPassword(''); navigate(entry === 'role-create' ? 'realm' : 'setup'); }
+    if (screen === 'link') { setPassword(''); navigate('realm'); }
     else if (screen === 'realm' && (entry === 'game' || entry === 'register')) navigate(entry);
-    else if (screen === 'realm' && entry === 'site-create') navigate('setup');
-    else startAccount('game');
+    else startAccount('site-check');
   }
   function openLink() {
     setUsername(''); setPassword(''); navigate('link');
@@ -180,9 +180,10 @@ function AccountLogin({canRemember}: {canRemember:boolean}) {
   const siteReturn = '/api/auth/identity/game-return?origin=' + encodeURIComponent(location.origin);
   const realmAction = {
     game:'进入所选区服', register:'注册并进入所选区服', site:'进入所选区服',
-    'site-create':'注册并进入所选区服', 'role-create':'创建区服角色并进入'
+    'site-create':'创建区服角色并进入', 'role-create':'创建区服角色并进入'
   }[entry];
-  const backOneStep = screen === 'link' || (screen === 'realm' && ['game','register','site-create'].includes(entry));
+  const siteEntry = screen === 'site-check' || screen === 'site-signin' || screen === 'site-error' ||
+    (screen === 'realm' && entry !== 'game' && entry !== 'register');
   return <LoginFrame title={titles[screen]}>
     {(screen === 'game' || screen === 'register' || screen === 'link') && <form onSubmit={submit}>
       <fieldset className="auth-fields" disabled={busy}>
@@ -192,19 +193,10 @@ function AccountLogin({canRemember}: {canRemember:boolean}) {
         <button className="primary-button">{t(busy ? '正在提交…' : screen === 'link' ? '绑定账号' : '下一步：选择区服')}</button>
       </fieldset>
     </form>}
-    {screen === 'game' && <div className="auth-alternatives">
-      <button className="outline-button" onClick={() => startAccount('site-check')}>{t('使用站点账号')}</button>
-      <button className="text-button" onClick={() => startAccount('register')}>{t('注册游戏账号')}</button>
-    </div>}
     {screen === 'site-check' && <p role="status">{t('正在检查站点登录状态…')}</p>}
     {screen === 'site-signin' && <a className="primary-button" href={'https://bobbycn.cc/login/?next=' + encodeURIComponent(siteReturn)}
       onClick={() => sessionStorage.setItem(returnIntent, remember ? 'remember' : 'continue')}>{t('前往站点登录')}</a>}
     {screen === 'site-error' && <button className="outline-button" onClick={() => navigate('site-check')}>{t('重试')}</button>}
-    {screen === 'setup' && <div className="auth-alternatives">
-      <p>{siteName && <strong>{siteName} · </strong>}{t('已有游戏进度？绑定原账号即可继续。')}</p>
-      <button className="primary-button" onClick={openLink}>{t('绑定已有游戏账号')}</button>
-      <button className="outline-button" onClick={() => chooseRealm('site-create')}>{t('创建新游戏账号')}</button>
-    </div>}
     {screen === 'realm' && <form onSubmit={submit}>
       <p className="auth-identity">{entry === 'game' || entry === 'register' ? username.trim() : siteName || t('站点账号')}</p>
       <fieldset className="auth-fields" disabled={busy}>
@@ -215,12 +207,17 @@ function AccountLogin({canRemember}: {canRemember:boolean}) {
         <p className="auth-hint">{t('每区一个角色，区服不可更改。')}</p>
         {canRemember && <label className="auth-remember"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)}/>{t('记住我（7天）')}</label>}
         <button className="primary-button" disabled={!realm}>{t(busy ? '正在进入…' : realmAction)}</button>
-        {entry === 'role-create' && mayLinkGameAccount && <button type="button" className="text-button" onClick={openLink}>{t('绑定已有游戏账号')}</button>}
+        {mayLinkGameAccount && <button type="button" className="outline-button" onClick={openLink}>{t('绑定已有游戏账号')}</button>}
       </fieldset>
     </form>}
     {error && <p className="inline-error" role="alert">{error}</p>}
-    {screen !== 'game' && <button type="button" className="auth-back text-button" disabled={busy} onClick={back}>
-      {t(backOneStep ? '返回上一步' : '返回游戏登录')}
-    </button>}
+    {siteEntry ? <div className="auth-alternatives">
+      <button type="button" className="text-button" disabled={busy} onClick={() => startAccount('game')}>{t('游戏账号登录')}</button>
+      {screen === 'site-signin' && <button type="button" className="text-button" onClick={() => startAccount('register')}>{t('注册游戏账号')}</button>}
+    </div> : screen === 'game' ? <div className="auth-alternatives">
+      <button type="button" className="text-button" onClick={() => startAccount('site-check')}>{t('使用站点账号')}</button>
+      <button type="button" className="text-button" onClick={() => startAccount('register')}>{t('注册游戏账号')}</button>
+    </div> : <button type="button" className="auth-back text-button" disabled={busy}
+      onClick={screen === 'register' ? () => startAccount('game') : back}>{t('返回上一步')}</button>}
   </LoginFrame>;
 }

@@ -23,7 +23,7 @@ export default function App() {
   const playerId = useAuthStore((s) => s.user?.id);
   const initialToken = useRef(token);
   const location = useLocation();
-  const siteSession = useSiteSession(location.pathname);
+  const siteSession = useSiteSession();
   const returnTo = location.state?.returnTo;
   const destination = typeof returnTo === 'string' && /^\/(?!\/)/.test(returnTo) ? returnTo : '/';
   if (!siteSession.ready && token && token === initialToken.current) return <div role="status">正在恢复游戏账号…</div>;

@@ -1,25 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import { siteAuthApi, type GameAccountSetup } from '../services/site-auth';
-import { clearSiteLoginReturn, isSiteLoginReturn } from '../services/site-return';
 import { useAuthStore } from '../store';
 import { tokenAlgorithm } from '../services/token-kind';
 
 export type SiteStatus =
   | { kind: 'checking' | 'anonymous' | 'unavailable' }
+  | { kind: 'linked'; name: string }
   | { kind: 'setup'; setup: GameAccountSetup };
 
-export function useSiteSession(pathname = window.location.pathname) {
+export function useSiteSession() {
   const [ready, setReady] = useState(false);
   const [site, setSite] = useState<SiteStatus>({ kind: 'checking' });
-  const [siteSelected, setSiteSelected] = useState(() => isSiteLoginReturn(pathname));
+  const [siteSelected, setSiteSelected] = useState(true);
   // Track intent synchronously, including a return to the password form mid-request.
   const selected = useRef(siteSelected);
+  const revision = useRef(0);
   const refresh = useRef<() => void>(() => {});
 
   useEffect(() => {
-    clearSiteLoginReturn();
     let active = true;
     let pending = false;
+    let refreshAfter = false;
     const sync = async () => {
       if (pending) return;
       const auth = useAuthStore.getState();
@@ -27,16 +28,24 @@ export function useSiteSession(pathname = window.location.pathname) {
         setReady(true);
         return;
       }
-      const current = () => active && useAuthStore.getState() === auth && (!!auth.token || selected.current);
+      const version = revision.current;
+      const current = () => active && revision.current === version && useAuthStore.getState() === auth && (!!auth.token || selected.current);
       pending = true;
       try {
         const result = await siteAuthApi.session();
         if (!current()) return;
-        if ('token' in result) {
-          auth.setAuth(result.token, result.user);
-        } else {
+        if ('token' in result && result.token && result.user?.id) {
+          if (auth.token && auth.user?.id === result.user.id) {
+            auth.setAuth(result.token, result.user);
+          } else {
+            if (auth.token) auth.logout();
+            setSite({ kind: 'linked', name: result.user.username });
+          }
+        } else if ('needsAccountSetup' in result) {
           if (auth.token) auth.logout();
           setSite({ kind: 'setup', setup: result });
+        } else {
+          setSite({ kind: 'unavailable' });
         }
       } catch (error: any) {
         if (!current()) return;
@@ -49,17 +58,20 @@ export function useSiteSession(pathname = window.location.pathname) {
       } finally {
         pending = false;
         if (active) setReady(true);
+        if (active && refreshAfter) { refreshAfter = false; void sync(); }
       }
     };
     refresh.current = () => {
-      if (pending) return;
+      revision.current++;
       setSite({ kind: 'checking' });
+      if (pending) { refreshAfter = true; return; }
       void sync();
     };
     const unsubscribe = useAuthStore.subscribe((next, previous) => {
       if (previous.token && !next.token) {
-        selected.current = false;
-        setSiteSelected(false);
+        selected.current = true;
+        setSiteSelected(true);
+        setSite({ kind: 'anonymous' });
       }
     });
     void sync();
@@ -79,8 +91,13 @@ export function useSiteSession(pathname = window.location.pathname) {
     refresh.current();
   }
   function chooseGame() {
+    revision.current++;
     selected.current = false;
     setSiteSelected(false);
   }
-  return { ready, site, siteSelected, chooseSite, chooseGame };
+  function didLink(name: string) {
+    revision.current++;
+    setSite({ kind: 'linked', name });
+  }
+  return { ready, site, siteSelected, chooseSite, chooseGame, didLink };
 }

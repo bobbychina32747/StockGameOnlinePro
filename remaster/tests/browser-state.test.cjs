@@ -33,6 +33,51 @@ function transportFixture(settings={}){
  return {transport,streams,timers,calls,logout,response};
 }
 
+test('site discovery on the older live adapter reads the current site profile without issuing a role', async () => {
+ const calls=[];
+ const {transport}=transportFixture({globals:{fetch:async(url,options)=>{
+   calls.push(url);
+   if(url==='/api/v2/auth/site-status'){
+     assert.ok(['CN','HK','US'].includes(JSON.parse(options.body).market));
+     return {ok:false,status:404,json:async()=>({message:'接口不存在'})};
+   }
+   assert.equal(url,'/api/auth/identity/me');
+   assert.equal(options.method??'GET','GET');
+   assert.ok(['same-origin','include'].includes(options.credentials));
+   assert.equal(options.headers?.Authorization,undefined);
+   assert.ok(options.signal);
+   return {ok:true,status:200,json:async()=>({id:'test-id',username:'Site player',status:'active',email:'private@example.test'})};
+ }}});
+ const result=await transport.checkSiteStatus(new AbortController().signal);
+ assert.deepEqual({...result},{needsAccountSetup:null,name:'Site player'});
+ assert.deepEqual(calls,['/api/v2/auth/site-status','/api/auth/identity/me']);
+ assert.equal(transport.useSession().principal,null);
+});
+
+test('site discovery preserves current adapter results, authentication errors and outages', async () => {
+ for(const code of [200,401,403,429,503]){
+   let calls=0;
+   const {transport}=transportFixture({globals:{fetch:async url=>{
+     calls++;
+     assert.equal(url,'/api/v2/auth/site-status');
+     return {ok:code===200,status:code,json:async()=>code===200?{needsAccountSetup:true,name:'One player'}:{message:'unavailable'}};
+   }}});
+   const lookup=transport.checkSiteStatus(new AbortController().signal);
+   if(code===200)assert.deepEqual({...await lookup},{needsAccountSetup:true,name:'One player'});
+   else await assert.rejects(lookup,{status:code});
+   assert.equal(calls,1);
+ }
+});
+
+test('older site profile route cannot treat an anonymous, malformed or disabled profile as logged in',async()=>{
+ for(const [code,body,expected] of [[401,{},401],[503,{},503],[200,{},503],[200,{id:'x',status:'disabled',username:'user'},401]]){
+   const {transport}=transportFixture({globals:{fetch:async url=>url==='/api/v2/auth/site-status'
+     ? {ok:false,status:404,json:async()=>({})}
+     : {ok:code===200,status:code,json:async()=>body}}});
+   await assert.rejects(transport.checkSiteStatus(new AbortController().signal),{status:expected});
+ }
+});
+
 test('logout stops streams and polling before waiting, and ignores late snapshots',async()=>{
  const f=transportFixture();await f.transport.boot();await flush();
  const operation=f.transport.logout();

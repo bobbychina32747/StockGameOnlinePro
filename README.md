@@ -30,7 +30,7 @@ The unified workbench uses the original backend as its authoritative ledger and 
 
 ## Accounts and market rules
 
-Sign in with a game username/password or a linked site account. Choose a realm when entering the game. Each account supports at most one character per realm; a character cannot change realm. Realm assets are separate, and cross-realm trading and transfers are blocked.
+If you are signed in on the main site, open the game and choose a realm. On your first visit, select **Link an existing game account** before creating a character to keep your original cash, positions and history. You can also sign in with a game username and password. Each account supports one character per realm. Characters and assets stay in their original realm.
 
 | Realm | Base stocks | Selling | Short selling | Daily price limits | Minutes per simulated day |
 | --- | ---: | --- | --- | --- | ---: |
@@ -133,7 +133,7 @@ npm run build
 npm run start:formal
 ```
 
-Open **[http://127.0.0.1:8321](http://127.0.0.1:8321)**. Enter your game credentials or choose **Register game account**, then select your realm. **Use a site account** checks your site session and opens account setup if needed. The adapter connects to the backend at `http://127.0.0.1:8000` by default. Site sign-in requires a configured identity service and trusted origins.
+Open **[http://127.0.0.1:8321](http://127.0.0.1:8321)**. For local play, choose **Game account login** or **Register game account**, then select your realm. The adapter connects to the game backend at `http://127.0.0.1:8000` by default. To test main-site sign-in, configure the site identity service and use a trusted game origin that receives its session cookie.
 
 ### Verify the first local session
 

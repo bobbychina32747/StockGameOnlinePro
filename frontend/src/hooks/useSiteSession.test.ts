@@ -6,12 +6,12 @@ jest.mock('../services/site-auth', () => ({ siteAuthApi: { session: jest.fn() } 
 const session = { token: 'new-token', user: { id: 'site-game-user', username: 'alice', role: 'user' } };
 beforeEach(() => { jest.clearAllMocks(); useAuthStore.getState().logout(); });
 
-it('restores the game session after choosing the site login', async () => {
+it('discovers the current site account without entering a realm on its own', async () => {
   (siteAuthApi.session as jest.Mock).mockResolvedValue(session);
   const hook = renderHook(() => useSiteSession());
-  expect(siteAuthApi.session).not.toHaveBeenCalled();
-  await act(async () => { hook.result.current.chooseSite(); });
-  expect(useAuthStore.getState().token).toBe('new-token');
+  await waitFor(() => expect(hook.result.current.site).toEqual({kind:'linked',name:'alice'}));
+  expect(siteAuthApi.session).toHaveBeenCalledTimes(1);
+  expect(useAuthStore.getState().token).toBeNull();
 });
 it('clears cached game auth when the site session is revoked', async () => {
   useAuthStore.getState().setAuth('old-token', session.user);
@@ -33,6 +33,7 @@ it('clears previous-player assets when the site account changes', async () => {
   (siteAuthApi.session as jest.Mock).mockResolvedValue(session);
   const hook = renderHook(() => useSiteSession()); await waitFor(() => expect(hook.result.current.ready).toBe(true));
   expect(useAccountStore.getState().account).toBeNull(); expect(useAccountStore.getState().positions).toEqual([]);
+  expect(useAuthStore.getState().token).toBeNull(); expect(hook.result.current.site.kind).toBe('linked');
 });
 it('keeps password authentication on reload and window focus without a site cookie', async () => {
   const token = btoa(JSON.stringify({ alg: 'HS256' })) + '.payload.signature';

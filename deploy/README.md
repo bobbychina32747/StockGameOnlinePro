@@ -25,6 +25,8 @@ Origins must be HTTP(S) URLs without credentials, path, query or fragment. An ab
 
 For containers, provide a private shared network or an explicitly reachable host address. `127.0.0.1` inside a container refers to that container. Do not assume that a service bound to the host's loopback address is reachable through the Docker host gateway.
 
+For the official site, `https://bobbycn.cc` serves the identity API. When the core uses the production Compose override, pass `--env-file backend/.env.game` to Compose from the repository root if that file defines `SITE_IDENTITY_URL`. Compose expands the variable before starting the container. Set `REMASTER_SITE_IDENTITY_URL` for the selected adapter as well. A site deployment that exposes `token`, `me` and `introspect` supports either game client.
+
 The game reads `.env.game` and the production override requires `SGP_GAME_DATA_VOLUME`, an explicitly populated game-only volume. It does not mount the old combined volume, backups, site signing keys, blog content or blog output. Native SQLite refuses a missing production database or a mixed schema before ORM synchronization. Site-only environment keys are rejected without exposing their values. Supply `SITE_IDENTITY_URL` explicitly for the selected network. Site signing/encryption keys and attachment/content mounts belong only to the site deployment.
 
 ## Reverse proxy routes

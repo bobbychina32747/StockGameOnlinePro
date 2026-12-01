@@ -21,6 +21,8 @@ function siteFixture() {
     const keys = generateKeyPairSync('ed25519');
     const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
     let mode = 'normal';
+    let hasContext = true;
+    const calls = [];
     const mint = () => {
         const now = Math.floor(Date.now() / 1000);
         const claims = { iss: 'https://bobbycn.cc', aud: 'bobbycn.cc', sub: 'site-identity', sid: 'site-session', iat: now, exp: now + 600,
@@ -29,7 +31,12 @@ function siteFixture() {
         return unsigned + '.' + sign(null, Buffer.from(unsigned), keys.privateKey).toString('base64url');
     };
     const server = http.createServer(async (req, res) => {
+        calls.push(req.method + ' ' + req.url.split('/').pop());
         res.setHeader('Content-Type', 'application/json');
+        if (!hasContext && req.url === '/api/auth/identity/session-context') {
+            res.writeHead(404);
+            return res.end('{}');
+        }
         if (mode === 'unavailable') {
             res.writeHead(503);
             return res.end('{}');
@@ -45,6 +52,16 @@ function siteFixture() {
             return res.end('{}');
         }
         const active = db.prepare('SELECT active FROM sessions').get().active === 1;
+        if ((req.method === 'POST' && req.url === '/api/auth/identity/token') ||
+            (req.method === 'GET' && req.url === '/api/auth/identity/me')) {
+            if (req.headers.authorization !== 'Bearer synthetic-opaque-sid' || !active) {
+                res.writeHead(401);
+                return res.end('{}');
+            }
+            return res.end(JSON.stringify(req.url.endsWith('/me')
+                ? { id: mode === 'mismatch' ? 'different-user' : 'site-identity', username: 'http-site-player', status: mode === 'disabled' ? 'disabled' : 'active', email: 'private@example.test' }
+                : { token: mint(), tokenType: 'Bearer', expiresIn: 600, kid: 'synthetic' }));
+        }
         if (req.url === '/api/auth/identity/session-context') {
             if (req.headers.authorization !== 'Bearer synthetic-opaque-sid' || !active) {
                 res.writeHead(401);
@@ -74,7 +91,7 @@ function siteFixture() {
         res.writeHead(404);
         res.end('{}');
     });
-    return { server, db, setMode: value => { mode = value; }, revoke: () => db.exec('UPDATE sessions SET active=0') };
+    return { server, db, calls, withoutContext: () => { hasContext = false; }, setMode: value => { mode = value; }, revoke: () => db.exec('UPDATE sessions SET active=0') };
 }
 const entitiesDir = path.resolve(__dirname, '../dist/src/infrastructure/database/entities');
 for (const filename of fs.readdirSync(entitiesDir).filter(name => name.endsWith('.entity.js')))
@@ -111,6 +128,35 @@ describe('independent site identity and game ledger over HTTP', () => {
         await app.close(); seed?.mockRestore(); site.server.closeAllConnections(); await new Promise(resolve => site.server.close(resolve)); site.db.close(); });
     const post = (endpoint, body, cookie = true, origin = 'https://game.bobbycn.cc') => fetch(base + endpoint, { method: 'POST',
         headers: { 'Content-Type': 'application/json', Origin: origin, ...(cookie ? { Cookie: 'sid=synthetic-opaque-sid; unrelated=not-forwarded' } : {}) }, body: JSON.stringify(body) });
+    test('the public token and profile routes let a site player bind and return to the same funded game account', async () => {
+        site.withoutContext();
+        const credentials = { username: 'existing-player', password: 'test-player-password' };
+        const original = await (await post('/api/auth/register', credentials, false)).json();
+        const accounts = ds.getRepository(Account);
+        const saved = await accounts.findOneByOrFail({ userId: original.user.id, marketMode: 'HK' });
+        await accounts.update(saved.id, { cash: 12845.75 });
+        const before = await post('/api/auth/site-session', {});
+        expect(before.status).toBe(200);
+        expect(await before.json()).toEqual({ needsAccountSetup: true, identity: { username: 'http-site-player' } });
+        expect((await post('/api/auth/site-link', { ...credentials, password: 'wrong-password' })).status).toBe(401);
+        const linked = await post('/api/auth/site-link', credentials);
+        expect(linked.status).toBe(200);
+        expect((await linked.json()).user.id).toBe(original.user.id);
+        const returning = await (await post('/api/auth/site-session', {})).json();
+        expect(returning.user.id).toBe(original.user.id);
+        expect((await accounts.findOneByOrFail({ id: saved.id })).cash).toBe(12845.75);
+        expect(await ds.getRepository(User).count()).toBe(1);
+        expect(site.calls).toEqual(expect.arrayContaining(['POST token', 'GET me']));
+        site.revoke();
+        expect((await post('/api/auth/site-session', { create: true })).status).toBe(401);
+    });
+    test.each(['mismatch', 'introspection-mismatch', 'disabled', 'oauth', 'rate-limit', 'unavailable'])('public identity routes reject %s before creating a character', async mode => {
+        site.withoutContext();
+        site.setMode(mode);
+        const result = await post('/api/auth/site-session', { create: true });
+        expect(result.status).toBe(mode === 'rate-limit' ? 429 : mode === 'unavailable' ? 503 : 401);
+        expect(await ds.getRepository(User).count()).toBe(0);
+    });
     test('site mapping is idempotent; revocation blocks its access chain', async () => {
         const before = await post('/api/auth/site-session', {});
         expect(before.status).toBe(200);
@@ -137,6 +183,7 @@ describe('independent site identity and game ledger over HTTP', () => {
         site.setMode(mode);
         const response = await post('/api/auth/site-session', { create: true });
         expect(response.status).toBe(mode === 'rate-limit' ? 429 : ['unavailable', 'malformed', 'redirect'].includes(mode) ? 503 : 401);
+        expect(site.calls).not.toContain('POST token');
         expect(await ds.getRepository(User).count()).toBe(0);
         expect(await ds.getRepository(Account).count()).toBe(0);
     });

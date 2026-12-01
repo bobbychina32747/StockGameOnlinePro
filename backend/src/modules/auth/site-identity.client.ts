@@ -1,4 +1,4 @@
-import { HttpException, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { HttpException, Injectable, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 export interface SiteAccess { token: string; tokenType: string; expiresIn: number; kid: string }
@@ -19,6 +19,8 @@ function object(value: unknown): Record<string, unknown> {
 /** An HTTP client of the site's identity contract. No identity database or signing keys. */
 @Injectable()
 export class SiteIdentityClient {
+    private contextUnavailable = false;
+
     constructor(private readonly config: ConfigService) {}
 
     private async request(endpoint: string, body: unknown, sessionToken?: string): Promise<Record<string, unknown>> {
@@ -31,10 +33,14 @@ export class SiteIdentityClient {
         } catch { throw new ServiceUnavailableException('站点身份服务未配置或地址无效'); }
         try {
             const response = await fetch(new URL('/api/auth/identity/' + endpoint, base), {
-                method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+                method: body === undefined ? 'GET' : 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
                 headers: { 'Content-Type': 'application/json', ...(sessionToken ? { Authorization: 'Bearer ' + sessionToken } : {}) },
                 body: JSON.stringify(body),
             });
+            if (endpoint === 'session-context' && (response.status === 404 || response.status === 405)) {
+                await response.body?.cancel();
+                throw new NotFoundException();
+            }
             if (response.status === 401 || response.status === 403) { await response.body?.cancel(); throw new UnauthorizedException('站点会话已失效'); }
             if (response.status === 429) { await response.body?.cancel(); throw new HttpException('站点身份请求过于频繁，请稍后重试', 429); }
             if (!response.ok) { await response.body?.cancel(); throw new ServiceUnavailableException('站点身份服务暂不可用'); }
@@ -80,9 +86,30 @@ export class SiteIdentityClient {
         return claims;
     }
 
+    private async sessionData(token: string): Promise<Record<string, unknown>> {
+        if (!this.contextUnavailable) {
+            try {
+                return await this.request('session-context', {}, token);
+            } catch (error) {
+                if (!(error instanceof NotFoundException)) throw error;
+                this.contextUnavailable = true;
+            }
+        }
+        const [access, profile] = await Promise.all([
+            this.request('token', {}, token),
+            this.request('me', undefined, token),
+        ]);
+        const claims = await this.verifyAccessToken(access.token as string);
+        // The public routes expose the access token's expiry, not the site's longer cookie lifetime.
+        return {
+            id: claims.sid, identityId: claims.sub, expiresAt: new Date(claims.exp * 1000).toISOString(),
+            identity: { id: profile.id, username: profile.username, status: profile.status }, access,
+        };
+    }
+
     async resolveSession(token: string): Promise<SiteSession> {
         if (!token || token.length > 8192 || /[\x00-\x1f\x7f]/.test(token)) throw new UnauthorizedException('缺少有效站点会话');
-        const data = await this.request('session-context', {}, token);
+        const data = await this.sessionData(token);
         const identity = object(data.identity), access = object(data.access);
         const claims = this.claims(access.token as string);
         if (typeof data.id !== 'string' || typeof data.identityId !== 'string' || identity.id !== data.identityId || claims.sub !== data.identityId || claims.sid !== data.id

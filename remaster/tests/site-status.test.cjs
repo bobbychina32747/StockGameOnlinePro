@@ -33,7 +33,7 @@ for (const unified of [true, false]) {
       assert.equal((await check({ Cookie: '' })).status, 401);
       assert.equal((await check({ Origin: 'https://other.invalid' })).status, 401);
       assert.equal(calls.length, 0);
-      assert.deepEqual(await check(), { status: 200, data: { needsAccountSetup: unified, name: 'New player' } });
+      assert.deepEqual(await check(), { status: 200, data: { needsAccountSetup: unified, name: 'New player', ...(!unified ? {mayLinkGameAccount:true} : {}) } });
       for (const failureStatus of [401, 429, 503]) {
         status = failureStatus;
         result = { message: 'fixture' };
