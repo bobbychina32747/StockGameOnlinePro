@@ -174,6 +174,8 @@ a:hover { color: var(--color-brand-hover); }
   gap: 2px;
 }
 
+.top-bar .brand-nav { display: flex; align-items: center; gap: 20px; }
+
 .top-bar .nav-links a {
   padding: 8px 16px;
   border-radius: var(--radius-sm);
@@ -229,6 +231,16 @@ a:hover { color: var(--color-brand-hover); }
 .top-bar .user-info .username {
   color: var(--text-primary);
   font-weight: 500;
+}
+
+.top-bar .realm-switch {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  padding: 3px 4px;
+  font: inherit;
+  cursor: pointer;
 }
 
 /* ─── 通知（玻璃态） ─── */
@@ -1367,6 +1379,24 @@ body.density-compact .info-row { padding: 2px 0; }
   .ob-depth { min-width: 0; }
 }
 
+@media (max-width: 640px) {
+  .top-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    grid-template-areas: "brand player player player" "nav notice settings theme";
+    gap: 2px 6px;
+    height: auto;
+    flex-shrink: 0;
+    padding: 4px 8px;
+  }
+  .top-bar .brand-nav { display: contents; }
+  .top-bar .logo { grid-area: brand; }
+  .top-bar .user-info { grid-area: player; justify-self: end; gap: 6px; }
+  .top-bar .nav-links { grid-area: nav; white-space: nowrap; }
+  .top-bar .notice-center { grid-area: notice; }
+  .top-bar > .theme-toggle-btn { grid-row: 2; }
+}
+
 /* C2 涨跌停徽章 */
 .limit-badge {
   font-size: 10px;
@@ -1473,6 +1503,10 @@ body.density-compact .info-row { padding: 2px 0; }
 .tutorial-progress { flex: 1; display: flex; gap: 3px; }
 .tutorial-progress i { width: 8px; height: 4px; border-radius: 2px; background: var(--border-strong); }
 .tutorial-progress i.on { background: #2f6fed; }
+@media (max-width: 768px) {
+  .tutorial-overlay { bottom: calc(64px + env(safe-area-inset-bottom, 0px)); right: 12px; }
+  .tutorial-bubble { max-width: calc(100vw - 24px); }
+}
 
 /* Trading desk edition. Price direction semantics are unchanged. */
 .btn-primary{color:#182218;box-shadow:none}

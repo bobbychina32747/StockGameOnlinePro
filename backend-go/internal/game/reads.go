@@ -45,7 +45,7 @@ func (server *Server) readRoute(req *http.Request, session *Session, path string
 		}
 		return object{"reports": values[0], "flow": values[1]}, nil
 	case path == "competition":
-		values, err := server.ledger.parallel(ctx, token, []string{"/api/season/current", "/api/season/leaderboard?market=" + market, "/api/season/history", "/api/season/schedule", "/api/market/ai-opponents"})
+		values, err := server.ledger.parallel(ctx, token, []string{"/api/season/current", "/api/season/leaderboard?market=" + market, "/api/season/history", "/api/season/schedule", "/api/market/ai-opponents?market=" + market})
 		if err != nil {
 			return nil, err
 		}

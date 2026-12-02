@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'react';
 import { accountApi } from '../../services/api.client';
+import { useUIStore } from '../../store';
 
 // Q4 历史净值曲线（每日快照 → SVG 折线，含峰值标注）
 export function EquityCurve() {
+  const market = useUIStore((s) => s.marketMode);
   const [history, setHistory] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let alive = true;
-    accountApi.history('US').then((h) => {
+    accountApi.history(market).then((h) => {
       if (alive && Array.isArray(h)) setHistory(h);
     }).catch(() => {}).finally(() => alive && setLoading(false));
     return () => { alive = false; };
-  }, []);
+  }, [market]);
 
   if (loading) return <div style={{ padding: 16, color: 'var(--text-muted)', fontSize: 12 }}>加载净值历史...</div>;
   if (history.length < 2) {

@@ -1,14 +1,25 @@
-import { createPublicKey, randomBytes, verify } from 'node:crypto';
+import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto';
 import { UnauthorizedException, ServiceUnavailableException, HttpException } from '@nestjs/common';
 import { RoleSessions, REMEMBER_SECONDS } from './role-sessions';
 import { MarketId, MARKETS } from '../../packages/domain/types';
 export interface Principal {owner:string;name:string;market:MarketId;token?:string;mode:'sandbox'|'site'|'game';rememberMe?:boolean}
 export interface AuthConfig {sandbox:boolean;identityBaseUrl:string;siteIdentityBaseUrl?:string;origin:string;allowedOrigins:string[]}
+interface RoleSession {
+  principal: Principal;
+  expires: number;
+  gameToken?: string;
+  siteToken?: string;
+  subject?: string;
+  gameSubject?: string;
+  family?: string;
+}
+
+function loginFamily(role: RoleSession, token: string): string {
+  return role.family ?? createHash('sha256').update(token).digest('hex');
+}
 export class AuthBridge {
   resolveOwner:(subject:string,market:MarketId,gameSubject?:string,persist?:boolean)=>string=(subject,market)=>subject+':'+market;
-  private demos=new Map<string,{principal:Principal;expires:number}>();
-  private siteSessions=new Map<string,{principal:Principal;siteToken:string;expires:number}>();
-  private gameSessions=new Map<string,{principal:Principal;gameToken:string;expires:number}>();
+  private roles = new Map<string, RoleSession>();
   constructor(readonly config:AuthConfig, private readonly remembered?:RoleSessions) {}
   async siteStatus(cookie: string): Promise<{needsAccountSetup:boolean;name?:string}> {
     const sid = cookie.split(';').map(part => part.trim()).find(part => part.startsWith('sid='));
@@ -27,30 +38,79 @@ export class AuthBridge {
     if(!this.config.sandbox) throw new UnauthorizedException('当前环境未开放沙盒账号');
     if(typeof name!=='string'||name.length<1||name.length>40) throw new UnauthorizedException('演示名称无效');
     if(!MARKETS.includes(market)) throw new UnauthorizedException('请选择有效区服');
-    const token=randomBytes(32).toString('base64url');const principal:Principal={owner:'demo:'+randomBytes(12).toString('hex'),name,market,mode:'sandbox'};
-    this.demos.set(token,{principal,expires:Date.now()+86400000});return {token,principal};
+    const subject = 'demo:' + randomBytes(12).toString('hex');
+    const principal: Principal = {owner:subject+':'+market,name,market,mode:'sandbox'};
+    return this.issue({principal, subject, expires:Date.now()+86400000});
+  }
+  private role(token: string): RoleSession | undefined {
+    const cached = this.roles.get(token);
+    if (cached) return cached;
+    const saved: RoleSession | undefined = this.remembered?.load(token);
+    if (saved) this.roles.set(token, saved);
+    return saved;
+  }
+  private issue(role: RoleSession) {
+    const token = randomBytes(32).toString('base64url');
+    if (role.principal.rememberMe) this.remembered?.save(token, role, role.expires);
+    this.roles.set(token, role);
+    return {token, principal:role.principal, expires:role.expires};
   }
   async authenticate(token: string, cookie?:string): Promise<Principal> {
     if(!token||token.length>8192) throw new UnauthorizedException('请先登录');
-    if(!this.gameSessions.has(token)&&!this.siteSessions.has(token)){const saved=this.remembered?.load(token);if(saved?.principal?.mode==='game')this.gameSessions.set(token,saved);else if(saved?.principal?.mode==='site')this.siteSessions.set(token,saved);}
-    const game=this.gameSessions.get(token);
-    if(game) {
-      if(game.expires<=Date.now()) {this.revoke(token);throw new UnauthorizedException('游戏会话已失效');}
-      const profile=await this.request('/api/auth/game-profile',undefined,undefined,game.gameToken);
-      if(this.resolveOwner(profile.subject,game.principal.market,'game:'+profile.user.id)!==game.principal.owner) {this.revoke(token);throw new UnauthorizedException('账号绑定已变化，请重新登录');}
-      return game.principal;
+    const session = this.role(token);
+    if (!session) throw new UnauthorizedException('请重新选择区服角色登录');
+    if (session.expires <= Date.now()) { this.revoke(token); throw new UnauthorizedException('角色会话已过期'); }
+    if(session.principal.mode==='game' && session.gameToken) {
+      const profile=await this.request('/api/auth/game-profile',undefined,undefined,session.gameToken);
+      if(!profile?.user?.id || profile.user.isActive===false || this.resolveOwner(profile.subject,session.principal.market,'game:'+profile.user.id)!==session.principal.owner) {this.revoke(token);throw new UnauthorizedException('账号绑定已变化，请重新登录');}
+      session.subject=profile.subject;
+      session.gameSubject='game:'+profile.user.id;
+      return session.principal;
     }
-    if(this.config.sandbox) {const demo=this.demos.get(token);if(demo&&demo.expires>Date.now()) return demo.principal;throw new UnauthorizedException('沙盒会话已失效');}
-    const session=this.siteSessions.get(token);if(!session) throw new UnauthorizedException('请重新选择区服角色登录');
-    if(session.expires<=Date.now()){this.revoke(token);throw new UnauthorizedException('站点角色会话已过期');}
+    if(this.config.sandbox) {
+      if(session.principal.mode==='sandbox') return session.principal;
+      throw new UnauthorizedException('沙盒会话已失效');
+    }
+    if(session.principal.mode!=='site' || !session.siteToken) throw new UnauthorizedException('角色会话无效');
     const oldClaims=JSON.parse(Buffer.from(session.siteToken.split('.')[1],'base64url').toString('utf8'));
     if(oldClaims.exp<=Date.now()/1000+60&&cookie){
       const linked=await this.request('/api/auth/site-session',{create:false},cookie);
       const claims=await this.verifySiteToken(linked.token);
       if(claims.sub!==oldClaims.sub||claims.sid!==oldClaims.sid||this.resolveOwner('site:'+claims.sub,session.principal.market,'game:'+linked.user?.id)!==session.principal.owner){this.revoke(token);throw new UnauthorizedException('站点账号已变化，请重新登录');}
-      session.siteToken=linked.token;if(session.principal.rememberMe)this.remembered?.save(token,session,session.expires);
+      session.siteToken=linked.token;
+      session.subject='site:'+claims.sub;
+      if(linked.user?.id)session.gameSubject='game:'+linked.user.id;
+      if(session.principal.rememberMe)this.remembered?.save(token,session,session.expires);
+      return session.principal;
     }
-    await this.verifySiteToken(session.siteToken);return session.principal;
+    const claims = await this.verifySiteToken(session.siteToken);
+    session.subject = 'site:' + claims.sub;
+    return session.principal;
+  }
+  async switchRealm(token: string, cookie: string, market: MarketId, ensureRole?: (principal:Principal)=>Promise<void>) {
+    const current = await this.authenticate(token, cookie);
+    const source = this.roles.get(token);
+    if (!source?.subject) throw new UnauthorizedException('角色会话已失效');
+    if (market === current.market) return {token,principal:current,expires:source.expires};
+    // Older remembered site sessions used the original game user as their ledger owner.
+    const gameSubject = source.gameSubject ?? (current.owner.startsWith('game:') ? current.owner.slice(0,-(current.market.length+1)) : undefined);
+    const owner = current.mode === 'sandbox' ? source.subject+':'+market : this.resolveOwner(source.subject,market,gameSubject);
+    const principal = {...current,market,owner};
+    const family = loginFamily(source,token);
+    if (ensureRole) await ensureRole(principal);
+    if (this.roles.get(token)!==source || source.expires<=Date.now()) throw new UnauthorizedException('角色会话已过期');
+    const matches = (key:string,role:RoleSession) => role.principal.owner===owner && role.principal.market===market &&
+      role.principal.mode===current.mode && role.expires===source.expires && loginFamily(role,key)===family;
+    const key = 'rgp-role-'+market+'=';
+    const targetToken = cookie.split(';').map(part=>part.trim()).find(part=>part.startsWith(key))?.slice(key.length);
+    const target = targetToken && this.role(targetToken);
+    if (targetToken && target && matches(targetToken,target)) {
+      return {token:targetToken,principal:target.principal,expires:target.expires};
+    }
+    for (const [otherToken,role] of this.roles) {
+      if (matches(otherToken,role)) return {token:otherToken,principal:role.principal,expires:role.expires};
+    }
+    return this.issue({...source,principal,gameSubject,family});
   }
   async createSiteSession(siteToken:string,market:MarketId,name:string,gameSubject?:string,rememberMe=false):Promise<{token:string;principal:Principal}> {
     const role = await this.prepareSiteRole(siteToken,market,name,gameSubject,rememberMe);
@@ -63,12 +123,8 @@ export class AuthBridge {
     return {
       owner:this.resolveOwner(subject,market,gameSubject,false),
       enter:() => {
-        const token = randomBytes(32).toString('base64url');
         const principal:Principal = {owner:this.resolveOwner(subject,market,gameSubject),name,market,mode:'site',rememberMe};
-        const entry = {principal,siteToken,expires:Date.now()+(rememberMe?REMEMBER_SECONDS:86400)*1000};
-        if (rememberMe) this.remembered?.save(token,entry,entry.expires);
-        this.siteSessions.set(token,entry);
-        return {token,principal};
+        return this.issue({principal,siteToken,subject,gameSubject,expires:Date.now()+(rememberMe?REMEMBER_SECONDS:86400)*1000});
       },
     };
   }
@@ -76,8 +132,8 @@ export class AuthBridge {
     if(!MARKETS.includes(market)||typeof gameToken!=='string'||gameToken.length>8192) throw new UnauthorizedException('游戏会话无效');
     const profile=await this.request('/api/auth/game-profile',undefined,undefined,gameToken);
     if(typeof profile.subject!=='string'||!profile.subject.match(/^(game|site):[A-Za-z0-9_-]{1,128}$/)||typeof profile.user?.username!=='string'||profile.user.isActive===false) throw new UnauthorizedException('游戏账号不可用');
-    const token=randomBytes(32).toString('base64url');const principal:Principal={owner:this.resolveOwner(profile.subject,market,'game:'+profile.user.id),name:profile.user.username,market,mode:'game',rememberMe};
-    const entry={principal,gameToken,expires:Date.now()+(rememberMe?REMEMBER_SECONDS:86400)*1000};this.gameSessions.set(token,entry);if(rememberMe)this.remembered?.save(token,entry,entry.expires);return {token,principal};
+    const principal:Principal={owner:this.resolveOwner(profile.subject,market,'game:'+profile.user.id),name:profile.user.username,market,mode:'game',rememberMe};
+    return this.issue({principal,gameToken,expires:Date.now()+(rememberMe?REMEMBER_SECONDS:86400)*1000});
   }
   async verifySiteToken(token: string): Promise<Record<string,any>> {
     try {
@@ -110,11 +166,12 @@ export class AuthBridge {
       if(!response.ok) throw new ServiceUnavailableException('账号服务暂不可用');return result;
     } catch(error) {if(error instanceof HttpException) throw error;throw new ServiceUnavailableException('无法连接账号服务');}
   }
-  revoke(token: string): void {this.remembered?.remove(token);this.demos.delete(token);this.siteSessions.delete(token);this.gameSessions.delete(token);}
+  revoke(token: string): void {this.remembered?.remove(token);this.roles.delete(token);}
 
   // Backend credentials stay on the server; the browser receives only an opaque role session.
   backendToken(token:string):string {
-    const value=this.gameSessions.get(token)?.gameToken??this.siteSessions.get(token)?.siteToken;
+    const role = this.roles.get(token);
+    const value = role?.gameToken ?? role?.siteToken;
     if(!value)throw new UnauthorizedException('正式角色会话已失效');return value;
   }
   async forward(token:string,path:string,method='GET',body?:unknown):Promise<any> {

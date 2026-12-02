@@ -32,6 +32,8 @@ The unified workbench uses the original backend as its authoritative ledger and 
 
 If you are signed in on the main site, open the game and choose a realm. On your first visit, select **Link an existing game account** before creating a character to keep your original cash, positions and history. You can also sign in with a game username and password. Each account supports one character per realm. Characters and assets stay in their original realm.
 
+After signing in, use the realm selector at the top of the game to switch between China, Hong Kong and the US. Each choice opens that realm's character, cash, holdings and orders. Refreshing the page restores the selected realm.
+
 | Realm | Base stocks | Selling | Short selling | Daily price limits | Minutes per simulated day |
 | --- | ---: | --- | --- | --- | ---: |
 | China (`CN`) | 138 | T+1: shares bought today can be sold the next game day | No | Normally ±10%; IPO rules can differ | 240 |
@@ -52,7 +54,7 @@ Prices combine sector-calibrated stochastic returns, conditional volatility, hea
 
 One-minute data feeds recent five-minute aggregation. News and executions update price, volume, traded value, and candle state. Simulated intrabar extrema produce candle shadows within the price boundaries. Market and AI snapshots retain the clock, cash, positions, costs, and activity state across backend restarts.
 
-AI opponents run local rule strategies and a decision-stump ensemble. They have cash and position constraints, exposure limits, cooldowns, and drawdown controls. Their displayed returns come from simulated assets and executions; profitability is not guaranteed. Backtest results are independent simulations and do not change player account returns.
+AI opponents run local rule strategies and a decision-stump ensemble. They have cash and position constraints, exposure limits, cooldowns, and drawdown controls. Their displayed returns come from simulated assets and executions; profitability is not guaranteed. In Competition, select a named opponent or a trader in Bot player rankings to see its cash, share counts, market values, and weights as a percentage of net equity in the selected realm. Backtest results are independent simulations and do not change player account returns.
 
 ### Production execution and observable flow
 

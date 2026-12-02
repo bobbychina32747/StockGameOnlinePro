@@ -68,6 +68,11 @@ interface MarketState {
   setOrderBook: (symbol: string, book: any) => void;
 }
 
+function realmSymbol(stocks: {symbol:string;market?:string}[], mode:string, selected:string) {
+  const inRealm = (stock:{market?:string}) => (stock.market ?? 'CN') === mode;
+  return stocks.some(stock => stock.symbol === selected && inRealm(stock)) ? selected : stocks.find(inRealm)?.symbol ?? '';
+}
+
 export const useMarketStore = create<MarketState>((set) => ({
   prices: {},
   ticks: [],
@@ -76,7 +81,12 @@ export const useMarketStore = create<MarketState>((set) => ({
   marketRegime: 'sideways',
   gameDay: 0,
   stocks: [],
-  setStocks: (stocks) => set({ stocks }),
+  setStocks: (stocks) => {
+    set({ stocks });
+    const ui = useUIStore.getState();
+    const symbol = realmSymbol(stocks, ui.marketMode, ui.selectedSymbol);
+    if (symbol !== ui.selectedSymbol) ui.setSelectedSymbol(symbol);
+  },
   setPrices: (prices) => set({ prices }),
   addTick: (tick) => {
     useMarketStore.getState().addTicks([tick]);
@@ -154,7 +164,8 @@ let accountRequestVersion = 0;
 export const useAccountStore = create<AccountState>((set) => ({
   account: null,
   positions: [],
-  fetchAccount: async (mode: string = 'US') => {
+  fetchAccount: async (mode: string = useUIStore.getState().marketMode) => {
+    if (mode !== useUIStore.getState().marketMode) return;
     const requestVersion = ++accountRequestVersion;
     try {
       const data = await api.get(`/account?mode=${mode}`).then((r) => r.data);
@@ -232,7 +243,16 @@ export const useUIStore = create<UIState>((set) => ({
   selectedTimeframe: localStorage.getItem('ss.tf') || '1min',
   setSelectedTimeframe: (tf) => { localStorage.setItem('ss.tf', tf); set({ selectedTimeframe: tf }); },
   marketMode: localStorage.getItem('ss.mode') || 'CN', // B1 多市场：CN/HK/US
-  setMarketMode: (mode) => { localStorage.setItem('ss.mode', mode); set({ marketMode: mode }); },
+  setMarketMode: (mode) => {
+    const current = useUIStore.getState();
+    if (!['CN','HK','US'].includes(mode) || mode === current.marketMode) return;
+    const symbol = realmSymbol(useMarketStore.getState().stocks, mode, current.selectedSymbol);
+    accountRequestVersion++;
+    useAccountStore.setState({ account:null, positions:[] });
+    localStorage.setItem('ss.mode', mode);
+    localStorage.setItem('ss.symbol', symbol);
+    set({ marketMode:mode, selectedSymbol:symbol, detailSymbol:null, latestNews:'' });
+  },
   detailSymbol: null,
   setDetailSymbol: (s) => set({ detailSymbol: s }),
   latestNews: '',

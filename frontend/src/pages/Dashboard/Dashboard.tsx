@@ -20,6 +20,7 @@ export default function Dashboard() {
   const setStocks = useMarketStore((s) => s.setStocks);
   const setPrices = useMarketStore((s) => s.setPrices);
   const stocks = useMarketStore((s) => s.stocks);
+  const marketMode = useUIStore((s) => s.marketMode);
   const setDetailSymbol = useUIStore((s) => s.setDetailSymbol);
   const setSelectedSymbol = useUIStore((s) => s.setSelectedSymbol);
   const setSelectedTimeframe = useUIStore((s) => s.setSelectedTimeframe);
@@ -35,6 +36,7 @@ export default function Dashboard() {
   // Q5：1min/intraday 由 WS tick 实时维护，只首次拉一次历史；其他周期 15s 低频轮询
   const realtimeTf = selectedTimeframe === '1min' || selectedTimeframe === 'intraday';
   useEffect(() => {
+    if (!selectedSymbol) return;
     let active = true;
     let loading = false;
     const load = async () => {
@@ -106,7 +108,7 @@ export default function Dashboard() {
       const tag = (e.target as HTMLElement)?.tagName;
       if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement)?.isContentEditable) return;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      const sorted = [...stocks].sort((a: any, b: any) => (a.symbol < b.symbol ? -1 : 1));
+      const sorted = stocks.filter(stock=>(stock.market ?? 'CN') === marketMode).sort((a, b) => a.symbol.localeCompare(b.symbol));
       if (e.key >= '1' && e.key <= '9') {
         const idx = Number(e.key) - 1;
         if (sorted[idx]) setSelectedSymbol(sorted[idx].symbol);
@@ -125,7 +127,7 @@ export default function Dashboard() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [stocks, selectedSymbol, selectedTimeframe, setSelectedSymbol, setSelectedTimeframe, setDetailSymbol]);
+  }, [stocks, marketMode, selectedSymbol, selectedTimeframe, setSelectedSymbol, setSelectedTimeframe, setDetailSymbol]);
 
   // ─── 三栏宽度拖拽（左列表 / 右面板） ───
   // S4 布局持久化：宽度从 localStorage 恢复

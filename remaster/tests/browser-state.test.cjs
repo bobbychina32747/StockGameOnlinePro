@@ -26,6 +26,7 @@ function transportFixture(settings={}){
   if(url.endsWith('/config'))return settings.config?settings.config.promise:response({sandbox:false,unified:true,transport:'sse'});
   if(url.endsWith('/auth/session'))return settings.session?settings.session.promise:response(profile);
   if(url.endsWith('/auth/logout'))return logout.promise;
+  if(url.endsWith('/auth/switch-realm'))return settings.switching.promise;
   if(url.endsWith('/auth/login'))return response({...profile,owner:'synthetic-b:HK',name:'Synthetic B'});
   if(url.endsWith('/state'))return settings.state?settings.state(options):response(snapshot);
   throw Error('Unexpected URL '+url);
@@ -76,6 +77,48 @@ test('older site profile route cannot treat an anonymous, malformed or disabled 
      : {ok:code===200,status:code,json:async()=>body}}});
    await assert.rejects(transport.checkSiteStatus(new AbortController().signal),{status:expected});
  }
+});
+
+test('realm switch retains the source until confirmation and discards its late snapshots',async()=>{
+ const switching=deferred();
+ const f=transportFixture({switching});
+ await f.transport.boot();await flush();
+ const changing=f.transport.switchRealm('US');
+ await f.transport.switchRealm('CN');
+ const requests=f.calls.filter(call=>call.url.endsWith('/auth/switch-realm'));
+ assert.equal(requests.length,1);
+ assert.deepEqual(JSON.parse(requests[0].options.body),{market:'US'});
+ assert.equal(requests[0].options.headers['X-Game-Realm'],'HK');
+ assert.equal(f.transport.useSession().principal.market,'HK');
+ assert.equal(f.transport.isSessionFresh(f.transport.useSession()),false);
+ switching.resolve(f.response({...profile,owner:'synthetic-a:US',market:'US',token:'us-role'}));
+ await changing;await flush();
+ assert.equal(f.transport.useSession().principal.market,'US');
+ assert.equal(f.streams[0].closed,true);
+ f.streams[0].handlers.snapshot({data:JSON.stringify({...snapshot,worldVersion:999})});
+ assert.equal(f.transport.useSession().snapshot.worldVersion,1);
+ f.streams[1].handlers.snapshot({data:JSON.stringify({...snapshot,worldVersion:1000,accounts:{HK:{owner:profile.owner}}})});
+ assert.equal(f.transport.useSession().snapshot.worldVersion,1);
+ assert.equal(f.calls.some(call=>call.url.endsWith('/auth/logout')),false);
+});
+
+test('a failed switch leaves the current realm usable; late success cannot undo a logout',async()=>{
+ // A malformed success must also keep the original role.
+ const failure=deferred(), f=transportFixture({switching:failure});
+ await f.transport.boot();await flush();
+ const switching=f.transport.switchRealm('CN');
+ failure.resolve(f.response({...profile,market:'US'}));
+ await assert.rejects(switching);
+ assert.equal(f.transport.useSession().principal.market,'HK');
+ assert.equal(f.transport.isSessionFresh(f.transport.useSession()),true);
+ assert.equal(f.streams[0].closed,false);
+ const response=deferred(), next=transportFixture({switching:response});
+ await next.transport.boot();
+ const pending=next.transport.switchRealm('US');
+ await next.transport.logout(false);
+ response.resolve(next.response({...profile,market:'US',token:'late'}));
+ await pending;
+ assert.equal(next.transport.useSession().phase,'login');
 });
 
 test('logout stops streams and polling before waiting, and ignores late snapshots',async()=>{
@@ -190,7 +233,7 @@ test('candle memory cache is immediate, bounded, and survives unavailable Indexe
 
 test('cached market preview contains no private account state and cannot enable trading or reject the fresh snapshot',async()=>{
  const options={};const f=transportFixture(options);await f.transport.boot();await flush();
- f.streams[0].handlers.snapshot({data:JSON.stringify({...snapshot,worldVersion:999,instruments:[{symbol:'H1',market:'HK'}],quotes:{H1:{price:100}},accounts:{CN:null,HK:{equity:123456},US:null},orders:[{id:'private'}],trades:[{id:'private'}],formal:{reviews:[{private:true}]}})});
+ f.streams[0].handlers.snapshot({data:JSON.stringify({...snapshot,worldVersion:999,instruments:[{symbol:'H1',market:'HK'}],quotes:{H1:{price:100}},accounts:{CN:null,HK:{owner:profile.owner,equity:123456},US:null},orders:[{id:'private'}],trades:[{id:'private'}],formal:{reviews:[{private:true}]}})});
  await f.transport.logout(false);const fresh=deferred();options.state=()=>fresh.promise;
  await f.transport.gameCredentials('synthetic','synthetic','HK');await flush();
  const preview=f.transport.useSession();assert.equal(preview.snapshot.quotes.H1.price,100);

@@ -25,6 +25,29 @@ test('remembered roles survive server restart; hashed tokens and encrypted backe
  }finally{db?.close();rmSync(directory,{recursive:true,force:true});}
 });
 
+test('a saved pre-switch session keeps its remaining lifetime and never adopts a different login cookie',async()=>{
+ const db=new Database(':memory:'),store=new RoleSessions(db);
+ try {
+  const deadline=Date.now()+120000;
+  const principal={owner:'game:fixture:HK',name:'Fixture',market:'HK',mode:'game',rememberMe:true};
+  store.save('existing-role',{principal,gameToken:'fixture-token',expires:deadline},deadline);
+  const auth=bridge(store);
+  const other=await auth.createGameSession('separate-login','CN',true);
+  const controller=new UnifiedController(auth,null),headers={};
+  const target=await controller.switchRealm({market:'CN'},{headers:{authorization:'Bearer existing-role',cookie:'rgp-role-CN='+other.token}},
+    {setHeader:(name,value)=>{headers[name]=value;}});
+  assert.notEqual(target.token,other.token);
+  assert.equal(target.owner,'game:fixture:CN');
+  assert.equal(store.load(target.token).expires,deadline);
+  const maxAge=Number(/Max-Age=(\d+)/.exec(headers['Set-Cookie'])[1]);
+  assert.ok(maxAge>0 && maxAge<=120);
+  const restarted=bridge(store);
+  assert.equal((await restarted.authenticate(target.token)).market,'CN');
+  const back=await restarted.switchRealm(target.token,'rgp-role-HK=existing-role','HK');
+  assert.equal(back.token,'existing-role');
+ }finally{db.close();}
+});
+
 test('expired and tampered remembered sessions are rejected',async()=>{
  const db=new Database(':memory:');const store=new RoleSessions(db);const auth=bridge(store);
  try {

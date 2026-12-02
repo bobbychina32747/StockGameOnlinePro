@@ -48,7 +48,8 @@ html,body,#root{height:100%;overflow:hidden;overscroll-behavior:none}
  .mobile-trade-bar>span{display:none}.mobile-trade-bar button{flex:1;padding:6px 10px}
  .instrument-meta{padding:3px 12px}.company-details{inset:20% 10px 120px}
 }
-.realm-selector{margin-top:20px}.realm-selector small{line-height:1.6}.realm-badge{display:flex;align-items:center;gap:12px;font-size:11px}.realm-badge span{font-size:10px;color:var(--muted)}
+.realm-selector{margin-top:20px}.realm-selector small{line-height:1.6}.realm-badge{display:flex;flex-direction:row;align-items:center;gap:12px;font-size:11px;white-space:nowrap}.realm-badge span{font-size:10px;color:var(--muted)}
+.realm-badge select{max-width:100%;padding:3px 4px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:4px;font:inherit;font-weight:600;cursor:pointer}
 @media(max-width:768px){.realm-badge{flex:1;min-height:34px;gap:8px}.realm-badge span{font-size:9px}.page-trade .sandbox-bar{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 
 .login-screen{height:100dvh;min-height:0;overflow:auto}.login-form .login-methods{margin:18px 0}.login-form .login-methods button{flex:1}.login-form form{gap:14px}.login-form .realm-selector{margin-top:18px}

@@ -45,6 +45,8 @@ export function AppLayout() {
   const navigate = useNavigate();
   const theme = useUIStore((s) => s.theme);
   const setTheme = useUIStore((s) => s.setTheme);
+  const marketMode = useUIStore((s) => s.marketMode);
+  const setMarketMode = useUIStore((s) => s.setMarketMode);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   // P0 时间尺度标识：tickIntervalMs < 30s 视为高速回放（1秒=1分钟），否则实时行情
@@ -98,7 +100,7 @@ export function AppLayout() {
     <div className="app-layout">
       {/* 顶部栏 */}
       <header className="top-bar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
+        <div className="brand-nav">
           <span className="logo">📈 StockSim Pro</span>
           <nav className="nav-links">
             <NavLink to="/" end className={({ isActive }) => isActive ? 'active' : ''}>
@@ -129,6 +131,15 @@ export function AppLayout() {
           {theme === 'dark' ? '☀️' : '🌙'}
         </button>
         <div className="user-info">
+          <select className="realm-switch" aria-label={t('layout.realm.switch')} title={t('layout.realm.switch')}
+            value={marketMode} onChange={event=>{
+              setMarketMode(event.target.value);
+              useUIStore.getState().tutorialEvent('mode');
+            }}>
+            <option value="CN">{t('layout.realm.cn')}</option>
+            <option value="HK">{t('layout.realm.hk')}</option>
+            <option value="US">{t('layout.realm.us')}</option>
+          </select>
           <span className="username">{user?.username}</span>
           <button className="btn btn-ghost btn-sm" onClick={handleLogout} disabled={leaving}>
             {t(siteAccount ? 'layout.logout' : 'layout.logout.game')}
@@ -141,7 +152,7 @@ export function AppLayout() {
       {/* 主内容区 */}
       <div className="app-content">
         <div className="main-area">
-          <Outlet />
+          <Outlet key={marketMode} />
         </div>
       </div>
 

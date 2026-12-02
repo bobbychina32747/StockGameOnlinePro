@@ -16,15 +16,16 @@ export default function Transactions() {
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all');
   const stocks = useMarketStore((s) => s.stocks);
+  const market = useUIStore((s) => s.marketMode);
 
   useEffect(() => {
     useUIStore.getState().tutorialEvent('tx');
     let alive = true;
-    accountApi.transactions('US').then((t) => {
+    accountApi.transactions(market).then((t) => {
       if (alive && Array.isArray(t)) setList(t);
     }).catch(() => {}).finally(() => alive && setLoading(false));
     return () => { alive = false; };
-  }, []);
+  }, [market]);
 
   const nameOf = (sym: string) => {
     const s = stocks.find((x: any) => x.symbol === sym);

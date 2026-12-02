@@ -1,5 +1,5 @@
 import api from '../services/api.client';
-import { useAccountStore, useAuthStore } from './index';
+import { useAccountStore, useAuthStore, useMarketStore, useUIStore } from './index';
 
 jest.mock('../services/api.client', () => ({
   __esModule: true,
@@ -18,6 +18,7 @@ describe('account response ordering', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     useAuthStore.getState().logout();
+    useUIStore.getState().setMarketMode('CN');
   });
 
   it('keeps the latest market when an older request finishes last', async () => {
@@ -25,12 +26,24 @@ describe('account response ordering', () => {
     const latest = pendingAccount();
     (api.get as jest.Mock).mockReturnValueOnce(old.promise).mockReturnValueOnce(latest.promise);
     const cn = useAccountStore.getState().fetchAccount('CN');
+    useUIStore.getState().setMarketMode('US');
     const us = useAccountStore.getState().fetchAccount('US');
     latest.resolve({ data: { account: { mode: 'US' }, positions: [] } });
     await us;
     old.resolve({ data: { account: { mode: 'CN' }, positions: [] } });
     await cn;
     expect(useAccountStore.getState().account).toEqual({ mode: 'US' });
+  });
+
+  it('clears the previous ledger and selected stock together and ignores late refreshes for that realm', async () => {
+    useMarketStore.getState().setStocks([{symbol:'T1',market:'CN'},{symbol:'H1',market:'HK'}]);
+    useAccountStore.getState().setAccount({account:{cash:123},positions:[{symbol:'T1'}]});
+    useUIStore.getState().setDetailSymbol('T1');
+    useUIStore.getState().setMarketMode('HK');
+    expect(useUIStore.getState()).toMatchObject({marketMode:'HK',selectedSymbol:'H1',detailSymbol:null});
+    expect(useAccountStore.getState()).toMatchObject({account:null,positions:[]});
+    await useAccountStore.getState().fetchAccount('CN');
+    expect(api.get).not.toHaveBeenCalled();
   });
 
   it('does not restore account data after logout', async () => {

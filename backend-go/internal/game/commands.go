@@ -51,7 +51,7 @@ func orderInput(body object) (object, error) {
 func (ledger *Ledger) routeCommand(ctx context.Context, session *Session, body object, key string) (string, string, any, error) {
 	mode := "?mode=" + session.Principal.Market
 	if body["market"] != nil && body["market"] != session.Principal.Market {
-		return "", "", nil, errorf(400, "角色区服不可切换")
+		return "", "", nil, errorf(400, "请先切换到目标区服")
 	}
 	switch body["kind"] {
 	case "order":
@@ -223,7 +223,7 @@ func (ledger *Ledger) command(ctx context.Context, session *Session, body object
 }
 func (ledger *Ledger) estimate(ctx context.Context, session *Session, body object) (any, error) {
 	if body["market"] != session.Principal.Market {
-		return nil, errorf(400, "角色区服不可切换")
+		return nil, errorf(400, "请先切换到目标区服")
 	}
 	input, err := orderInput(body)
 	if err != nil {

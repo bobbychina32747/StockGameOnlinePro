@@ -6,7 +6,7 @@ import { request } from './transport';
 import { Change, Empty, money, Panel } from './ui';
 
 type SelectAi = (selection: AiSelection) => void;
-interface BotRank { botKey:string; username:string; rank:number; totalReturn:number }
+interface BotRank { botKey?:string; username:string; rank:number; totalReturn:number }
 interface SeasonRank { userId:string; username?:string; name?:string; botKey?:string; seasonReturn:number; seasonPnl:number }
 interface Opponent { id:string; name:string; type:string; strategy:string; strategyName?:string; status?:string; positions:number; fills:number; pnlPct:number }
 
@@ -36,7 +36,7 @@ export function RealmRankings({market,rows,select}:{market:MarketId;rows:SeasonR
   </div>}>{showBots ? error ? <Empty>{translate('排行榜读取失败')}</Empty> : !bots ? <Empty>{translate('正在读取排行榜…')}</Empty>
     : !bots.length ? <Empty>{translate('暂无机器人玩家')}</Empty> : <div className="table-scroll"><table>
       <thead><tr>{['排名','交易员','总收益率'].map(label=><th key={label}>{translate(label)}</th>)}</tr></thead>
-      <tbody>{bots.map(row=><tr key={row.botKey}><td>{row.rank}</td><td>{botButton(row.botKey,row.username)}</td><td><Change value={row.totalReturn}/></td></tr>)}</tbody>
+      <tbody>{bots.map(row=><tr key={row.botKey??row.username}><td>{row.rank}</td><td>{row.botKey?botButton(row.botKey,row.username):row.username}</td><td><Change value={row.totalReturn}/></td></tr>)}</tbody>
     </table></div> : <div className="table-scroll"><table>
       <thead><tr>{['排名','交易员','赛季收益','赛季盈亏'].map(label=><th key={label}>{translate(label)}</th>)}</tr></thead>
       <tbody>{rows.map((row,index)=><tr key={row.userId}><td>{index+1}</td>

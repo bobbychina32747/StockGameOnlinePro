@@ -17,6 +17,11 @@ export function computeLiveEquity(
     positions: any[],
     prices: Record<string, number> | null | undefined,
 ): number | null {
+    // A bot can sell its last share between daily snapshots. Its cash ledger already includes the fill.
+    if (account?.user?.isBot === true && positions?.every(pos => Number(pos.longQty) === 0 && Number(pos.shortQty) === 0)) {
+        const equity = Number(account.cash) + Number(account.shortCollateral || 0) - Number(account.borrowed || 0);
+        return Number.isFinite(equity) ? equity : null;
+    }
     if (!positions || positions.length === 0)
         return null; // 无持仓：现金/负债字段本身随成交即时更新，无需重估
     if (!prices || Object.keys(prices).length === 0)

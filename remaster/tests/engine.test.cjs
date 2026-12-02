@@ -6,6 +6,21 @@ const {cloneWorld}=require('../dist/packages/engine/matching');
 const {realClock,LENGTH}=require('../dist/packages/engine/calendar');
 const {digest,WorldRepository}=require('../dist/apps/game-api/repository');
 const {GameService}=require('../dist/apps/game-api/service');
+const {sandboxAiPortfolio}=require('../dist/apps/game-api/read-model');
+test('sandbox AI allocations retain cent precision, fund equity and realm visibility',()=>{
+ const {addAccount,position}=require('../dist/packages/engine/world');
+ const world=createWorld(123,'sandbox',{includeHistory:false});
+ const bot=Object.values(world.accounts).find(item=>item.actor==='ai'&&item.market==='CN');
+ const human=addAccount(world,'visitor','Visitor','CN','player',10000);
+ const stock=world.instruments.T1; world.quotes.T1.price=1234; bot.cash=25000; bot.funds.money=500;
+ position(bot,stock.symbol).lots.push({quantity:10,cost:1100,boughtDay:1,debt:0});
+ const data=sandboxAiPortfolio(world,'CN',bot.id);
+ assert.equal(data.cash,250);assert.equal(data.fundsValue,5);assert.equal(data.equity,378.4);
+ assert.equal(data.holdings[0].marketValue,123.4);assert.equal(data.holdings[0].weight,12340/37840);
+ assert.equal(sandboxAiPortfolio(world,'HK',bot.id),null);
+ assert.equal(sandboxAiPortfolio(world,'CN',human.id),null);
+ assert.equal(sandboxAiPortfolio(world,'CN','system-treasury:CN'),null);
+});
 function fixture(market='US') {let world=createWorld(123);world=transition(world,{kind:'create-player',owner:'test-player',name:'测试玩家'},'create-player').world;refreshLiquidity(world,market);return world;}
 test('catalog, calendars and cross-midnight US session use authoritative timezone',()=>{
  assert.deepEqual(LENGTH,{CN:240,HK:330,US:390});

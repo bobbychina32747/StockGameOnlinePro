@@ -37,6 +37,18 @@ test('local API + real socket: isolated auth, all markets, idempotent order, log
   const second=await fetch(server.url+'/api/v2/commands',{method:'POST',headers:{...headers,'Idempotency-Key':'api-order-0001'},body:JSON.stringify(command)}).then(response=>response.json());assert.equal(first.order.id,second.order.id);
   const updated=await fetch(server.url+'/api/v2/state',{headers}).then(response=>response.json());assert.equal(updated.accounts.US.positions[0].quantity,10);assert.equal(updated.accounts.US.owner,session.owner);
   const ledger=await fetch(server.url+'/api/v2/activity/ledger?market=US',{headers}).then(response=>response.json());assert(ledger.some(entry=>entry.kind==='trade'));
+  const change=async(token,market,cookie='')=>{
+    const res=await fetch(server.url+'/api/v2/auth/switch-realm',{method:'POST',headers:{...headers,Authorization:'Bearer '+token,Cookie:cookie},body:JSON.stringify({market})});
+    assert.equal(res.status,200);return res.json();
+  };
+  const hk=await change(session.token,'HK');
+  const hkState=await fetch(server.url+'/api/v2/state',{headers:{Authorization:'Bearer '+hk.token}}).then(res=>res.json());
+  assert.equal(hkState.accounts.US,null);assert.equal(hkState.accounts.HK.positions.length,0);
+  const back=await change(hk.token,'US','rgp-role-US='+session.token);
+  assert.equal(back.token,session.token);
+  const restored=await fetch(server.url+'/api/v2/state',{headers:{Authorization:'Bearer '+back.token}}).then(res=>res.json());
+  assert.equal(restored.accounts.US.cash,updated.accounts.US.cash);
+  assert.equal(restored.accounts.US.positions[0].quantity,10);
   const logout=await fetch(server.url+'/api/v2/auth/logout',{method:'POST',headers});assert.equal(logout.status,201);assert.equal((await fetch(server.url+'/api/v2/state',{headers})).status,401);
  } finally {socket?.disconnect();await server.close();}
 });

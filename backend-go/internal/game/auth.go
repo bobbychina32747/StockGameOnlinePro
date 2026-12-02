@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -29,6 +30,7 @@ type Session struct {
 	Principal Principal `json:"principal"`
 	GameToken string    `json:"gameToken,omitempty"`
 	SiteToken string    `json:"siteToken,omitempty"`
+	Family    string    `json:"family,omitempty"`
 	Expires   int64     `json:"expires"`
 	mu        sync.Mutex
 }
@@ -276,20 +278,83 @@ func (auth *Auth) create(ctx context.Context, backendToken, market, mode string,
 	} else {
 		session.SiteToken = backendToken
 	}
-	random := make([]byte, 32)
-	if _, err = rand.Read(random); err != nil {
-		return "", Principal{}, err
+	token, err := auth.issue(session)
+	return token, principal, err
+}
+
+// Existing role sessions (including those saved before realm switching) start their own login family.
+func (session *Session) family(token string) string {
+	if session.Family != "" {
+		return session.Family
 	}
-	token := base64.RawURLEncoding.EncodeToString(random)
-	if remember {
-		if err = auth.store.saveSession(token, session); err != nil {
-			return "", Principal{}, err
+	return digest(token)
+}
+
+func (auth *Auth) switchRealm(ctx context.Context, token, cookie, targetToken, market string) (string, *Session, error) {
+	source, err := auth.authenticate(ctx, token, cookie)
+	if err != nil {
+		return "", nil, err
+	}
+	if source.Principal.Market == market {
+		return token, source, nil
+	}
+	account, ok := strings.CutSuffix(source.Principal.Owner, ":"+source.Principal.Market)
+	if !ok || !strings.HasPrefix(account, "game:") {
+		return "", nil, errorf(401, "角色身份无效")
+	}
+	principal := source.Principal
+	principal.Market, principal.Owner = market, account+":"+market
+	family := source.family(token)
+	matches := func(key string, role *Session) bool {
+		return role.Principal == principal && role.Expires == source.Expires && role.family(key) == family
+	}
+	if targetToken != "" {
+		target, err := auth.get(targetToken)
+		if err == nil && matches(targetToken, target) {
+			return targetToken, target, nil
+		}
+		var failure *APIError
+		if err != nil && (!errors.As(err, &failure) || failure.Status != http.StatusUnauthorized) {
+			return "", nil, err
 		}
 	}
+	source.mu.Lock()
+	target := &Session{Principal: principal, Expires: source.Expires, Family: family, GameToken: source.GameToken, SiteToken: source.SiteToken}
+	source.mu.Unlock()
+	// Two tabs can enter a new realm before the first response sets its cookie.
 	auth.mu.Lock()
-	err = auth.retain(token, session)
-	auth.mu.Unlock()
-	return token, principal, err
+	defer auth.mu.Unlock()
+	for key, existing := range auth.sessions {
+		if matches(key, existing) {
+			return key, existing, nil
+		}
+	}
+	next, err := auth.issueLocked(target)
+	return next, target, err
+}
+
+func (auth *Auth) issue(session *Session) (string, error) {
+	auth.mu.Lock()
+	defer auth.mu.Unlock()
+	return auth.issueLocked(session)
+}
+
+func (auth *Auth) issueLocked(session *Session) (string, error) {
+	random := make([]byte, 32)
+	if _, err := rand.Read(random); err != nil {
+		return "", err
+	}
+	token := base64.RawURLEncoding.EncodeToString(random)
+	if err := auth.retain(token, session); err != nil {
+		return "", err
+	}
+	if session.Principal.RememberMe {
+		if err := auth.store.saveSession(token, session); err != nil {
+			delete(auth.sessions, token)
+			return "", err
+		}
+	}
+	return token, nil
 }
 func (auth *Auth) revoke(token string) error {
 	auth.mu.Lock()

@@ -4,8 +4,8 @@ import { base } from './base';
 import { useSyncExternalStore } from 'react';
 import { Snapshot } from '../../../packages/protocol/snapshot';
 export interface Principal {owner:string;name:string;market:MarketId;mode:'sandbox'|'site'|'game';token?:string;rememberMe?:boolean}
-export interface Session {phase:'loading'|'login'|'ready'|'offline'|'unavailable';principal:Principal|null;snapshot:Snapshot|null;connection:'connecting'|'live'|'stale'|'offline';error:string|null;lastReceived:number;config:{sandbox:boolean;unified?:boolean;transport?:'sse'|'socket.io'}|null}
-export function isSessionFresh(session:Pick<Session,'connection'|'lastReceived'>,now=Date.now()):boolean{return session.connection==='live'&&session.lastReceived>0&&now-session.lastReceived<=15000;}
+export interface Session {phase:'loading'|'login'|'ready'|'offline'|'unavailable';principal:Principal|null;switchingTo:MarketId|null;snapshot:Snapshot|null;connection:'connecting'|'live'|'stale'|'offline';error:string|null;lastReceived:number;config:{sandbox:boolean;unified?:boolean;transport?:'sse'|'socket.io'}|null}
+export function isSessionFresh(session:Pick<Session,'connection'|'lastReceived'> & {switchingTo?:MarketId|null},now=Date.now()):boolean{return !session.switchingTo&&session.connection==='live'&&session.lastReceived>0&&now-session.lastReceived<=15000;}
 export class ApiError extends Error {constructor(message:string,readonly status:number){super(message);}}
 class RuleRejected extends Error {}
 let bearer='';
@@ -22,13 +22,20 @@ async function readResponse<T>(response: Response): Promise<T> {
   }
   return result;
 }
-let state:Session={phase:'loading',principal:null,snapshot:null,connection:'connecting',error:null,lastReceived:0,config:null};
+let state:Session={phase:'loading',principal:null,switchingTo:null,snapshot:null,connection:'connecting',error:null,lastReceived:0,config:null};
 const listeners=new Set<()=>void>();let socket:Socket|null=null;let stream:EventSource|null=null;let booting:Promise<void>|null=null;let poll:ReturnType<typeof setInterval>|null=null;let renew:ReturnType<typeof setInterval>|null=null;let generation=0;let pending=new Map<string,{key:string;body:unknown}>();let detachWake=()=>{};
 function update(patch:Partial<Session>){state={...state,...patch};for(const listener of listeners) listener();}
 export function useSession(){return useSyncExternalStore(listener=>{listeners.add(listener);return ()=>{listeners.delete(listener);};},()=>state);}
-function accept(snapshot:Snapshot){if(snapshot.protocolVersion!==2)return;if(state.snapshot&&state.lastReceived>0&&snapshot.worldVersion<state.snapshot.worldVersion)return;update({snapshot,connection:'live',lastReceived:Date.now(),error:null});void publicCache(snapshot);}
+function accept(snapshot:Snapshot) {
+  const player=state.principal;
+  if (!player || snapshot.protocolVersion!==2) return;
+  if (Object.entries(snapshot.accounts).some(([market,account])=>account && (market!==player.market || account.owner!==player.owner))) return;
+  if (state.snapshot && state.lastReceived>0 && snapshot.worldVersion<state.snapshot.worldVersion) return;
+  update({snapshot,connection:'live',lastReceived:Date.now(),error:null});
+  void publicCache(snapshot);
+}
 function connect(principal:Principal){
-  const current=++generation;detachWake();socket?.disconnect();socket=null;stream?.close();stream=null;if(poll)clearInterval(poll);if(renew)clearInterval(renew);bearer=principal.token??'';sessionStorage.setItem('rgp.realm',principal.market);if(principal.rememberMe)localStorage.setItem('rgp.remembered-realm',principal.market);else localStorage.removeItem('rgp.remembered-realm');update({principal,phase:'ready',snapshot:null,connection:'connecting',error:null,lastReceived:0});
+  const current=++generation;detachWake();socket?.disconnect();socket=null;stream?.close();stream=null;if(poll)clearInterval(poll);if(renew)clearInterval(renew);bearer=principal.token??'';sessionStorage.setItem('rgp.realm',principal.market);if(principal.rememberMe)localStorage.setItem('rgp.remembered-realm',principal.market);else localStorage.removeItem('rgp.remembered-realm');update({principal,switchingTo:null,phase:'ready',snapshot:null,connection:'connecting',error:null,lastReceived:0});
   void readPublicCache(principal.market).then(cached=>{if(cached&&current===generation&&state.lastReceived===0)update({snapshot:cached});});
   try{pending=new Map(JSON.parse(sessionStorage.getItem('rgp.pending:'+principal.owner)??'[]'));}catch{pending=new Map();}
   if(state.config?.transport==='sse'){
@@ -102,10 +109,30 @@ export async function siteSession(create=false,createRemaster=false,market:Marke
   return result;
 }
 export async function siteLink(username:string,password:string){return request('/auth/site-link',{username,password});}
+export async function switchRealm(market:MarketId):Promise<void> {
+  const source=state.principal;
+  if (state.phase!=='ready' || !source || state.connection==='offline' || state.switchingTo || source.market===market) return;
+  const current=generation;
+  update({switchingTo:market});
+  try {
+    const target=await request<Principal>('/auth/switch-realm',{market});
+    if (current!==generation) return;
+    if (target?.market!==market || target.mode!==source.mode || !target.owner || !target.token) {
+      throw new Error('区服切换失败，请重试');
+    }
+    connect(target);
+  } catch (error) {
+    if (current!==generation) return;
+    if (error instanceof ApiError && [404,405].includes(error.status)) throw new Error('服务器尚未支持区服切换');
+    throw error;
+  } finally {
+    if (generation===current) update({switchingTo:null});
+  }
+}
 export async function logout(remote=true){
   const owner=state.principal?.owner;const current=++generation;
   detachWake();detachWake=()=>{};socket?.disconnect();socket=null;stream?.close();stream=null;if(poll)clearInterval(poll);if(renew)clearInterval(renew);poll=null;renew=null;
-  update({connection:'offline'});
+  update({connection:'offline',switchingTo:null});
   try{if(remote)await request('/auth/logout',{});}catch(error){if(current===generation)update({error:'退出未完成，请恢复连接后重试'});throw error;}
   if(current!==generation)return;
   localStorage.removeItem('rgp.remembered-realm');bearer='';pending.clear();if(owner)sessionStorage.removeItem('rgp.pending:'+owner);

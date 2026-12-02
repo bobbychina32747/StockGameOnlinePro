@@ -59,7 +59,7 @@ export function AiPortfolioDialog({selection,onClose}:{selection:AiSelection;onC
       {data.holdings.length ? <div className="table-scroll"><table>
         <thead><tr>{['股票','股数','持仓市值','占净资产'].map(label=><th key={label}>{translate(label)}</th>)}</tr></thead>
         <tbody>{data.holdings.map(row=><tr key={row.symbol + Math.sign(row.quantity)}>
-          <th scope="row">{row.name}<small>{row.code}{row.estimated && ' · '+translate('按成本估值')}</small></th>
+          <th scope="row">{row.name}<small>{row.code}{row.quantity < 0 && ' · '+translate('空头')}{row.estimated && ' · '+translate('按成本估值')}</small></th>
           <td>{row.quantity.toLocaleString(language)}</td><td>{money(row.marketValue)}</td><td>{weight(row.weight)}</td>
         </tr>)}</tbody>
       </table></div> : <p>{translate('当前没有股票持仓')}</p>}

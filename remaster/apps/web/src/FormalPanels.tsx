@@ -2,7 +2,7 @@ import { translate } from './localization';
 import { useEffect, useState } from 'react';
 import { command, request, useSession } from './transport';
 import { useWorkspace } from './workspace';
-import { Change, Empty, money, Panel, percent } from './ui';
+import { Empty, money, Panel, percent } from './ui';
 import { AiPortfolioDialog, type AiSelection } from './AiPortfolio';
 import { RealmRankings, OpponentRanking } from './AiRankings';
 export function FormalResearch(){

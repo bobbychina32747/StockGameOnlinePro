@@ -10,14 +10,21 @@ export class UnifiedController {
   constructor(@Inject('AUTH') readonly auth:AuthBridge,@Inject('LEDGER') readonly ledger:UnifiedLedger){}
   private realm(value:unknown){try{return marketId(value);}catch{throw new BadRequestException('请选择有效区服');}}
   private async player(request:any){const token=tokenFrom(request);const p=await this.auth.authenticate(token,String(request.headers.cookie??''));return {token,p};}
-  private session(session:{token:string;principal:Principal},response:any){
+  private session(session:{token:string;principal:Principal;expires?:number},response:any){
     response.setHeader('Cache-Control','no-store');
-    response.setHeader('Set-Cookie',`rgp-role-${session.principal.market}=${session.token}; Path=/; HttpOnly; SameSite=Strict${session.principal.rememberMe?'; Max-Age=604800':''}${process.env.REMASTER_COOKIE_SECURE==='true'?'; Secure':''}`);
+    const maxAge=session.expires===undefined?604800:Math.max(0,Math.ceil((session.expires-Date.now())/1000));
+    response.setHeader('Set-Cookie',`rgp-role-${session.principal.market}=${session.token}; Path=/; HttpOnly; SameSite=Strict${session.principal.rememberMe?'; Max-Age='+maxAge:''}${process.env.REMASTER_COOKIE_SECURE==='true'?'; Secure':''}`);
     return {...session.principal,token:session.token};
   }
   @Get('config') config(){return {protocolVersion:2,sandbox:false,unified:true,mode:'real',version:'2.0.0',siteLogin:'https://bobbycn.cc/login/'};}
   @Get('health') async health(){const response=await fetch(new URL('/api/market/state',this.auth.config.identityBaseUrl),{signal:AbortSignal.timeout(5000)});if(!response.ok)throw new Error('账本不可用');return {healthy:true,mode:'real',ledger:'legacy-authoritative'};}
   @Get('auth/session') async current(@Req() request:any){return (await this.player(request)).p;}
+  @Post('auth/switch-realm') @HttpCode(200)
+  async switchRealm(@Body() body:any,@Req() request:any,@Res({passthrough:true}) response:any) {
+    this.auth.assertOrigin(request.headers.origin);
+    const role = await this.auth.switchRealm(tokenFrom(request),String(request.headers.cookie??''),this.realm(body?.market));
+    return this.session(role,response);
+  }
   @Post('auth/login') async login(@Body() body:any,@Req() request:any,@Res({passthrough:true}) response:any){return this.credentials(false,body,request,response);}
   @Post('auth/register') async register(@Body() body:any,@Req() request:any,@Res({passthrough:true}) response:any){return this.credentials(true,body,request,response);}
   private async credentials(register:boolean,body:any,request:any,response:any){
@@ -74,7 +81,7 @@ export class UnifiedController {
   @Get('research/:symbol') async research(@Param('symbol') symbol:string,@Req() request:any){const {token,p}=await this.player(request);await this.ledger.symbol(token,p,symbol);
     const [reports,flow]=await Promise.all(['/api/market/reports?symbol=','/api/market/flow-signals?symbol='].map(path=>this.auth.forward(token,path+encodeURIComponent(symbol))));return {reports,flow};}
   @Get('competition') async competition(@Req() request:any){const {token,p}=await this.player(request);
-    const [current,leaderboard,history,schedule,opponents]=await Promise.all(['/api/season/current','/api/season/leaderboard?market='+p.market,'/api/season/history','/api/season/schedule','/api/market/ai-opponents'].map(path=>this.auth.forward(token,path)));
+    const [current,leaderboard,history,schedule,opponents]=await Promise.all(['/api/season/current','/api/season/leaderboard?market='+p.market,'/api/season/history','/api/season/schedule','/api/market/ai-opponents?market='+p.market].map(path=>this.auth.forward(token,path)));
     return {current,leaderboard,history,schedule,opponents:opponents.filter((r:any)=>r.market===p.market)};}
   @Get('ai-portfolio')
   async aiPortfolio(@Query('kind') kind:string, @Query('id') id:string, @Req() request:any) {

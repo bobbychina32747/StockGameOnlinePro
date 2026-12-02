@@ -193,6 +193,14 @@ Phase F 新增 `adaptive` 字段（**只给聚合档位，不暴露 takeProfit/s
 > 并叠加市场状态系数（高波动档禁止任何更激进的系数，止损只放宽不收紧）。参数与绩效全内存、重启复位；
 > 现金/持仓/挂单预算的账本闸门为硬约束，不参与参数化。
 
+### GET /market/ai-portfolio?market=CN&kind=opponent&id=AI1 — 查看 AI 的股票配置
+
+需要游戏登录。具名对手使用 `/market/ai-opponents?market=CN` 的 `id` 和 `kind=opponent`。机器人玩家使用排行榜返回的 `botKey` 和 `kind=bot`。后端按区服和数据库的 `isBot` 标记查机器人账户。无对应 AI 时返回 404。
+
+返回 `{market,cash,cashWeight,collateral,debt,equity,holdings}`。每行持仓包含 `symbol,name,code,quantity,marketValue,weight,estimated`。金额按区服本币，空头股数与市值为负。占比是市值或现金除以净资产的比值，0.25 表示 25%。空仓返回空数组。具名对手缺少现价时沿用账本成本并标记 `estimated`。机器人玩家缺报价时保留股数，缺价市值、组合净资产和占比返回 `null`。
+
+统一工作台的 `GET /api/v2/ai-portfolio?kind=bot&id=bot_alpha` 和 `GET /api/v2/bot-rankings` 从登录角色确定区服，查询明细时才读取持仓。
+
 ### GET /market/flow-signals?symbol=T1 — 资金流信号（OFI + 大单）
 
 ### GET /market/klines?symbol=T1&timeframe=1min — K线历史
@@ -269,6 +277,7 @@ timeframe: `1min`（默认）/ `5min` / `60min` / `daily` / `weekly` / `monthly`
 ## 8. 排行与管理（需 token；管理端点需 ADMIN role，否则 403）
 
 ### GET /ranking?limit=&sort=totalReturn&market=ALL — 全服排行榜
+`botsOnly=true` 在截取前筛选机器人。机器人条目另含 `botKey`，可用于查询该行所属区服的股票配置。
 sort: `totalReturn|dayReturn|equity`（`equity`＝按**总权益 `totalEquity`** 排序，Phase 13 修复：原实现取不到该字段导致退化为 totalReturn 序）；limit 1~50。输出 `{market, tier, username(脱敏:前2字符+*), isBot, totalEquity, totalReturn, dayReturn, rank}`——**无 userId**。每 30s + 启动 10s 后重算缓存。
 **机器人玩家（Phase G-2）**：榜单里混有算法盘假人（`isBot: true`）——它们是真实用户，与真人同权限、同费率、同规则、同榜排序，不单独分区；其 `username` 为**未脱敏展示名**（`bot_alpha` → `Alpha`，机器人无隐私需求；真人脱敏口径不变）。前端在机器人条目前渲染 🤖 标识。
 

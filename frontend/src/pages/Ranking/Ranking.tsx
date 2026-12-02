@@ -158,7 +158,7 @@ export default function Ranking() {
                 <tr key={e.userId}>
                   <td>{i < 3 ? <span style={{ fontSize: 16 }}>{['🥇', '🥈', '🥉'][i]}</span> : i + 1}</td>
                   {/* 赛季榜服务端按 userId 输出（用户名脱敏口径与全服榜一致，展示 ID 前 6 位） */}
-                  <td>{e.botKey ? <AiPortfolioLink name={e.username} onClick={()=>setSelected({kind:'bot',name:e.username,id:e.botKey,market:realm})}/> : '玩家 '+String(e.userId).slice(0,6)}</td>
+                  <td>{e.botKey ? <AiPortfolioLink name={e.username} market={realm} onClick={()=>setSelected({kind:'bot',name:e.username,id:e.botKey,market:realm})}/> : '玩家 '+String(e.userId).slice(0,6)}</td>
                   <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', color: e.seasonReturn >= 0 ? 'var(--color-up)' : 'var(--color-down)' }}>
                     {Number(e.seasonReturn).toFixed(2)}%
                   </td>
@@ -204,6 +204,8 @@ export default function Ranking() {
               // Phase C: dayReturn=-1（-100%）时 1+dr=0 除零 → 分母兜底防 NaN/∞
               const val = sort === 'dayReturn' ? (e.totalEquity * dr / Math.max(1 + dr, 1e-6)) : e.totalEquity;
               const isPositive = pct >= 0;
+              const bot: AiSelection | null = e.isBot && e.botKey && e.market
+                ? { kind:'bot', name:e.username, id:e.botKey, market:e.market } : null;
               return (
                 <tr key={e.isBot && e.botKey ? e.market+':'+e.botKey : e.userId??e.market+':'+e.username+':'+index}>
                   <td>
@@ -225,7 +227,7 @@ export default function Ranking() {
                         🤖
                       </span>
                     )}
-                    {e.isBot && e.botKey && e.market ? <AiPortfolioLink name={e.username} onClick={()=>setSelected({kind:'bot',name:e.username,id:e.botKey!,market:e.market!})}/> : e.username} {e.tier && <span title={`段位 ${e.tier}`} style={{ fontSize: 12 }}>{({ 王者: '🐉', 大师: '👑', 钻石: '🔷', 铂金: '💎', 黄金: '🥇', 白银: '🥈', 青铜: '🥉' } as Record<string, string>)[e.tier] || ''}</span>}
+                    {bot ? <AiPortfolioLink name={bot.name} market={market==='ALL'?bot.market:undefined} onClick={()=>setSelected(bot)}/> : e.username} {e.tier && <span title={`段位 ${e.tier}`} style={{ fontSize: 12 }}>{({ 王者: '🐉', 大师: '👑', 钻石: '🔷', 铂金: '💎', 黄金: '🥇', 白银: '🥈', 青铜: '🥉' } as Record<string, string>)[e.tier] || ''}</span>}
                   </td>
                   <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
                     ¥{(sort === 'dayReturn' ? val : e.totalEquity).toLocaleString('zh-CN', { minimumFractionDigits: 2 })}

@@ -410,6 +410,51 @@ func TestRegistrationRejectionPreservesAccountError(t *testing.T) {
 	}
 }
 
+func TestSwitchRealmKeepsLoginDeadlineAndLedger(t *testing.T) {
+	fixture := newFixture(t)
+	app := newTestApp(t, fixture.server.URL, ":memory:")
+	server := httptest.NewServer(app)
+	defer server.Close()
+	client := server.Client()
+	native := login(t, client, server.URL, true)
+	_, site := call(t, client, server.URL, "auth/site-session", "POST", "", object{"market": "CN"}, nil)
+	for _, token := range []string{native, str(site["token"])} {
+		source, err := app.auth.get(token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, hk := call(t, client, server.URL, "auth/switch-realm", "POST", token, object{"market": "HK"}, nil)
+		if status != 200 || hk["owner"] != "game:fixture:HK" || hk["mode"] != source.Principal.Mode {
+			t.Fatalf("wrong target role, status %d", status)
+		}
+		target, err := app.auth.get(str(hk["token"]))
+		if err != nil || target.Expires != source.Expires || target.Principal.RememberMe != source.Principal.RememberMe {
+			t.Fatal("switch changed login lifetime")
+		}
+		status, retry := call(t, client, server.URL, "auth/switch-realm", "POST", token, object{"market": "HK"}, nil)
+		if status != 200 || retry["token"] != hk["token"] {
+			t.Fatal("switch retry issued another role session")
+		}
+		cookies := map[string]string{"Cookie": "rgp-role-CN=" + token}
+		status, back := call(t, client, server.URL, "auth/switch-realm", "POST", str(hk["token"]), object{"market": "CN"}, cookies)
+		if status != 200 || back["token"] != token {
+			t.Fatal("did not reuse the original CN role")
+		}
+		status, state := call(t, client, server.URL, "state", "GET", str(back["token"]), nil, nil)
+		accounts := obj(state["accounts"])
+		if status != 200 || num(obj(accounts["CN"])["cash"]) != 1234567 || accounts["HK"] != nil {
+			t.Fatal("wrong ledger after return")
+		}
+	}
+	status, _ := call(t, client, server.URL, "auth/switch-realm", "POST", native, object{"market": "XX"}, nil)
+	if status != 400 {
+		t.Fatal("invalid realm accepted")
+	}
+	if fixture.count("/api/auth/login") != 1 || fixture.count("/api/auth/site-session") != 1 {
+		t.Fatal("switch repeated sign-in")
+	}
+}
+
 func TestHTTPIdentityLedgerCommandsAndIsolation(t *testing.T) {
 	fixture := newFixture(t)
 	app := newTestApp(t, fixture.server.URL, ":memory:")

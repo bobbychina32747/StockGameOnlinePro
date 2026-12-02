@@ -20,11 +20,25 @@ export class GameController {
   }
   @Post('auth/demo') async demo(@Body() body:any,@Req() request:any,@Res({passthrough:true}) response:any) {
     this.auth.assertOrigin(request.headers.origin);const existing=tokenFrom(request);
-    if(existing) {try {const principal=await this.auth.authenticate(existing);if(body?.market&&principal.market!==body.market) throw new BadRequestException('角色区服不可修改，请先退出角色');return {...principal,token:existing};} catch(error) {if(error instanceof BadRequestException)throw error;}}
+    if(existing) {try {const principal=await this.auth.authenticate(existing);if(body?.market&&principal.market!==body.market) throw new BadRequestException('请在游戏内切换区服');return {...principal,token:existing};} catch(error) {if(error instanceof BadRequestException)throw error;}}
     const market=this.realm(body?.market??'CN');const session=this.auth.createDemo(body?.name??'沙盒交易员',market);await this.game.execute({kind:'create-player',owner:session.principal.owner,name:session.principal.name,market},'create:'+session.principal.owner);
-    response.setHeader('Set-Cookie',this.demoCookie(session.token,86400));response.setHeader('Cache-Control','no-store');return {...session.principal,token:session.token};
+    response.setHeader('Set-Cookie',[this.demoCookie(session.token,86400),this.demoCookie(session.token,86400,'rgp-role-'+market)]);response.setHeader('Cache-Control','no-store');return {...session.principal,token:session.token};
   }
   @Get('auth/session') async session(@Req() request:any) {return this.auth.authenticate(tokenFrom(request));}
+  @Post('auth/switch-realm') @HttpCode(200)
+  async switchRealm(@Body() body:any,@Req() request:any,@Res({passthrough:true}) response:any) {
+    this.auth.assertOrigin(request.headers.origin);
+    const market = this.realm(body?.market);
+    const role = await this.auth.switchRealm(tokenFrom(request),String(request.headers.cookie??''),market,async principal=>{
+      if (this.game.world.accounts[accountId(principal.owner,market)]) return;
+      const result = await this.game.execute({kind:'create-player',owner:principal.owner,name:principal.name,market},'create:'+principal.owner);
+      if (!result.success) throw new BadRequestException(result.error);
+    });
+    const maxAge=Math.max(0,Math.ceil((role.expires-Date.now())/1000));
+    response.setHeader('Cache-Control','no-store');
+    response.setHeader('Set-Cookie',this.demoCookie(role.token,maxAge,'rgp-role-'+market));
+    return {...role.principal,token:role.token};
+  }
   @Post('auth/login') async gameLogin(@Body() body:any,@Req() request:any,@Res({passthrough:true}) response:any) {
     return this.gameCredentials(false,body,request,response);
   }
@@ -90,7 +104,7 @@ export class GameController {
   }
   @Post('commands') async command(@Body() body:any,@Req() request:any) {
     this.auth.assertOrigin(request.headers.origin);const player=await this.auth.authenticate(tokenFrom(request));
-    try {const command=parseCommand(body,player.owner);if(command.kind==='transfer'||('market'in command&&command.market!==player.market)) throw new RuleError('REALM_LOCKED','角色区服不可切换，区服之间不可划转');const key=commandKey(request.headers['idempotency-key']);return await this.game.execute(command,key);} catch(error) {if(error instanceof RuleError) throw new BadRequestException({success:false,code:error.code,error:error.message});throw error;}
+    try {const command=parseCommand(body,player.owner);if(command.kind==='transfer'||('market'in command&&command.market!==player.market)) throw new RuleError('REALM_LOCKED','当前角色只能操作本区，区服之间不可划转');const key=commandKey(request.headers['idempotency-key']);return await this.game.execute(command,key);} catch(error) {if(error instanceof RuleError) throw new BadRequestException({success:false,code:error.code,error:error.message});throw error;}
   }
   @Get('commands/:key') async commandResult(@Param('key') key:string,@Req() request:any) {
     const player=await this.auth.authenticate(tokenFrom(request));const row=this.game.repository.db.prepare('SELECT result FROM commands WHERE scope=? AND key=?').get(player.owner,key);

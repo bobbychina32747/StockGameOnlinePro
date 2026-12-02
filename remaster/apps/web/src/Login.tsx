@@ -1,13 +1,12 @@
 import { FormEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import { MarketId } from '../../../packages/domain/types';
-import { translate as t } from './localization';
+import { realmNames, translate as t } from './localization';
 import { ApiError, checkSiteStatus, gameCredentials, loginDemo, siteLink, siteSession } from './transport';
 import { base } from './base';
 import './login.css';
 
 type Entry = 'game' | 'register' | 'site' | 'site-create' | 'role-create';
 type Screen = 'game' | 'register' | 'site-check' | 'site-signin' | 'site-error' | 'link' | 'realm';
-const markets: Record<MarketId, string> = {CN:'中国区', HK:'香港区', US:'美国区'};
 const returnIntent = 'rgp.site-login-return';
 
 function recentRealm(): MarketId | null {
@@ -22,10 +21,10 @@ function authError(error: unknown): string {
 
 function RealmChoices({value, onChange}: {value:MarketId | null; onChange:(market:MarketId)=>void}) {
   return <fieldset className="auth-realms"><legend>{t('区服')}</legend>
-    {(Object.keys(markets) as MarketId[]).map(market =>
+    {(Object.keys(realmNames) as MarketId[]).map(market =>
       <label key={market} className={value === market ? 'selected' : ''}>
         <input type="radio" name="realm" value={market} checked={value === market} onChange={() => onChange(market)} required/>
-        <strong>{market}</strong><span>{t(markets[market])}</span>
+        <strong>{market}</strong><span>{t(realmNames[market])}</span>
       </label>)}
   </fieldset>;
 }
@@ -204,7 +203,7 @@ function AccountLogin({canRemember}: {canRemember:boolean}) {
           if (market !== realm && entry === 'role-create') setEntry('site');
           setRealm(market);
         }}/>
-        <p className="auth-hint">{t('每区一个角色，区服不可更改。')}</p>
+        <p className="auth-hint">{t('每区一个角色，资产各自独立。')}</p>
         {canRemember && <label className="auth-remember"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)}/>{t('记住我（7天）')}</label>}
         <button className="primary-button" disabled={!realm}>{t(busy ? '正在进入…' : realmAction)}</button>
         {mayLinkGameAccount && <button type="button" className="outline-button" onClick={openLink}>{t('绑定已有游戏账号')}</button>}

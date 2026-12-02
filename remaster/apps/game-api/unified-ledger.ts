@@ -120,7 +120,7 @@ export class UnifiedLedger {
   result(owner:string,key:string) {const row=this.db.prepare('SELECT * FROM formal_commands WHERE owner=? AND key=?').get(owner,key) as any;return row?.result?{found:true,result:JSON.parse(row.result)}:{found:false,pending:!!row};}
   async command(token:string,p:Principal,body:any,keyValue:unknown) {
     let key:string;try{key=commandKey(keyValue);}catch{throw new BadRequestException('需要有效的幂等键');}
-    if(body?.market!==undefined&&body.market!==p.market)throw new BadRequestException('角色区服不可切换');
+    if(body?.market!==undefined&&body.market!==p.market)throw new BadRequestException('请先切换到目标区服');
     if(!['order','cancel','leverage','reset','fund','season','work','stock-tip'].includes(body?.kind))throw new BadRequestException('正式版不支持该操作或跨区划转');
     const json=JSON.stringify(body);const previous=this.db.prepare('SELECT * FROM formal_commands WHERE owner=? AND key=?').get(p.owner,key) as any;
     if(previous&&previous.body!==json)throw new BadRequestException('幂等键已用于其他操作');
@@ -172,7 +172,7 @@ export class UnifiedLedger {
     return {...i,price:i.price===undefined?undefined:i.price/100,triggerPrice:i.triggerPrice===undefined?undefined:i.triggerPrice/100};
   }
   async estimate(token:string,p:Principal,body:any){
-    if(body.market!==p.market)throw new BadRequestException('角色区服不可切换');
+    if(body.market!==p.market)throw new BadRequestException('请先切换到目标区服');
     const i=this.orderInput(body,p);await this.symbol(token,p,i.symbol);
     const validation=await this.auth.forward(token,'/api/trading/estimate?mode='+p.market,'POST',{...i,displayQty:i.displayQuantity,displayQuantity:undefined});
     if(!validation.valid)return validation;

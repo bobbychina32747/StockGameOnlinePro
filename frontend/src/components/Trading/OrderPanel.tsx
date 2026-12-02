@@ -103,7 +103,7 @@ export function OrderPanel() {
   }, [mode]);
   const canPlaceAuction = auctionStage === 'cancelable' || auctionStage === 'locked';
   const inPostClose = postCloseTrading && mode === 'CN' && !marketOpen && !canPlaceAuction;
-  const canSubmit = !orderSubmitting && !invalidQty && !overBudget && effPrice > 0 && (marketOpen || canPlaceAuction || inPostClose || debugMode || debugGlobal);
+  const canSubmit = !!account && !!selectedSymbol && !orderSubmitting && !invalidQty && !overBudget && effPrice > 0 && (marketOpen || canPlaceAuction || inPostClose || debugMode || debugGlobal);
 
   // ─── 下单 ───
   const placeOrder = async () => {

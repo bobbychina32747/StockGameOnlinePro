@@ -292,7 +292,7 @@ func (server *Server) authRoute(w http.ResponseWriter, req *http.Request, path s
 		if err := server.auth.revoke(token); err != nil {
 			return nil, errorf(503, "退出未完成，请重试")
 		}
-		server.cookie(w, "", market, false, -1)
+		server.cookie(w, "", market, -1)
 		return object{"success": true}, nil
 	}
 	if path == "site-status" {
@@ -332,6 +332,27 @@ func (server *Server) authRoute(w http.ResponseWriter, req *http.Request, path s
 	market := str(body["market"])
 	if !validMarket(market) {
 		return nil, errorf(400, "请选择有效区服")
+	}
+	if path == "switch-realm" {
+		var targetToken string
+		if targetCookie, err := req.Cookie("rgp-role-" + market); err == nil {
+			targetToken = targetCookie.Value
+		}
+		token, role, err := server.auth.switchRealm(req.Context(), tokenFrom(req), req.Header.Get("Cookie"), targetToken, market)
+		if err != nil {
+			return nil, err
+		}
+		maxAge := 0
+		if role.Principal.RememberMe {
+			maxAge = int((role.Expires - time.Now().UnixMilli() + 999) / 1000)
+			if maxAge <= 0 {
+				return nil, errorf(401, "角色会话已过期")
+			}
+		}
+		server.cookie(w, token, market, maxAge)
+		principal := role.Principal
+		principal.Token = token
+		return principal, nil
 	}
 	if body["rememberMe"] != nil {
 		if _, ok := body["rememberMe"].(bool); !ok {
@@ -376,7 +397,11 @@ func (server *Server) authRoute(w http.ResponseWriter, req *http.Request, path s
 	if err != nil {
 		return nil, err
 	}
-	server.cookie(w, token, market, remember, 0)
+	maxAge := 0
+	if remember {
+		maxAge = 604800
+	}
+	server.cookie(w, token, market, maxAge)
 	principal.Token = token
 	return principal, nil
 }
@@ -388,10 +413,7 @@ func validCredentials(body object, register bool) bool {
 	}
 	return !register || (length >= 8 && len(password) <= 72)
 }
-func (server *Server) cookie(w http.ResponseWriter, token, market string, remember bool, maxAge int) {
-	if remember {
-		maxAge = 604800
-	}
+func (server *Server) cookie(w http.ResponseWriter, token, market string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{Name: "rgp-role-" + market, Value: token, Path: "/", HttpOnly: true, Secure: server.config.SecureCookies, SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
 }
 func (server *Server) clientIP(req *http.Request) string {

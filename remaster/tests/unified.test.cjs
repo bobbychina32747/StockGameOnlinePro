@@ -64,6 +64,12 @@ test('formal HTTP + real websocket use the old ledger for both login methods and
    else if(req.url.includes('introspect')){if(identityLimited){res.statusCode=429;result={message:'fixture rate limit'};}else result={active:true,sub:'site-player',sid:'site-session'};}
    else if(req.url==='/api/market/stocks')result=stocks.map(s=>({...s,adjustmentSeries:[{day:32,factor:2}]}));
    else if(req.url==='/api/market/state')result=state;
+   else if(req.url.startsWith('/api/market/ai-portfolio?')){
+     const params=new URL(req.url,'http://localhost').searchParams;
+     assert.equal(params.get('market'),'CN');assert.equal(params.get('id'),'AI1');assert.equal(params.get('kind'),'opponent');
+     result={market:'CN',cash:125.75,holdings:[]};
+   }
+   else if(req.url.startsWith('/api/ranking?'))result=[{market:'HK',isBot:true},{market:'CN',isBot:false},{market:'CN',isBot:true,botKey:'bot_alpha'}];
    else if(req.url==='/api/fund')result=funds;
    else if(req.url==='/api/account/work?mode=CN')result=req.method==='GET'?{state:'available'}:{success:true,state:'working',action:body.action};
    else if(req.url==='/api/market/stock-tips?mode=CN')result=req.method==='GET'?{items:[]}:{success:true,receivedKey:body.requestId};
@@ -79,6 +85,19 @@ test('formal HTTP + real websocket use the old ledger for both login methods and
  try{
   const native=(await call('/auth/login',{username:'old-player',password:'fixture-password',market:'CN'})).data;
   const site=(await call('/auth/site-session',{market:'CN'})).data;assert.equal(native.owner,site.owner);assert.equal(native.owner,principal.owner);
+  for (const source of [native,site]) {
+    const hk=await call('/auth/switch-realm',{market:'HK'},source.token);
+    assert.equal(hk.status,200);assert.equal(hk.data.owner,'game:old-player:HK');assert.equal(hk.data.mode,source.mode);
+    const retry=await call('/auth/switch-realm',{market:'HK'},source.token);
+    assert.equal(retry.data.token,hk.data.token);
+    const back=await call('/auth/switch-realm',{market:'CN'},hk.data.token,{Cookie:'rgp-role-CN='+source.token});
+    assert.equal(back.data.token,source.token);
+    const inactive=await call('/auth/switch-realm',{market:'XX'},source.token);
+    assert.equal(inactive.status,400);
+  }
+  assert.deepEqual((await call('/ai-portfolio?kind=opponent&id=AI1&market=HK',undefined,native.token)).data,{market:'CN',cash:125.75,holdings:[]});
+  assert.equal((await call('/ai-portfolio?kind=player&id=someone',undefined,native.token)).status,400);
+  assert.deepEqual((await call('/bot-rankings',undefined,native.token)).data,[{market:'CN',isBot:true,botKey:'bot_alpha'}]);
   assert.equal((await call('/work',undefined,native.token)).data.state,'available');
   assert.deepEqual((await call('/stock-tips',undefined,native.token)).data.items,[]);
   const shift=await call('/commands',{kind:'work',action:'start'},native.token,{'Idempotency-Key':'shift-start-test'});

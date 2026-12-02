@@ -4,15 +4,15 @@ import { useAccountStore, useMarketStore, useUIStore } from '../../store';
 import { CollapsibleCard } from './CollapsibleCard';
 import { PriceText } from './PriceText';
 import { adjustedCost } from '../../utils/adjust';
+import { liveQuote } from '../../utils/quote';
 
 // 右侧账户面板：总览 + 模式切换 + 角色预设 + 持仓明细（P5：合并资产 + 复权成本口径）
 export function AccountPanel() {
   const { account, positions } = useAccountStore();
   const fetchAccount = useAccountStore((s) => s.fetchAccount);
-  const prices = useMarketStore((s) => s.prices);
+  const ticks = useMarketStore((s) => s.prices);
   const stocks = useMarketStore((s) => s.stocks);
   const mode = useUIStore((s) => s.marketMode);
-  const setMarketMode = useUIStore((s) => s.setMarketMode);
   const addNotification = useUIStore((s) => s.addNotification);
 
   const isCN = mode === 'CN';
@@ -44,12 +44,6 @@ export function AccountPanel() {
     const timer = setInterval(() => fetchAccount(mode), 30000);
     return () => clearInterval(timer);
   }, [mode, fetchAccount]);
-
-  const switchMode = async (newMode: string) => {
-    useUIStore.getState().tutorialEvent('mode');
-    setMarketMode(newMode);
-    await fetchAccount(newMode);
-  };
 
   const resetPreset = async (preset: string) => {
     // Phase A: 破坏性操作加确认；服务端可能因基金持仓/挂单/冷却/大赛关闭而拒绝，按结果分支提示
@@ -91,6 +85,8 @@ export function AccountPanel() {
     }
   };
 
+  const prices:Record<string,number> = Object.fromEntries(positions.map(p=>[p.symbol,liveQuote(stocks,ticks,p.symbol).price]));
+  const valued = !!account && positions.every(p=>Number.isFinite(prices[p.symbol]));
   const holdValue = (positions as any[]).reduce((sum: number, p: any) =>
     sum + (p.longQty - p.shortQty) * (prices[p.symbol] || 0), 0);
   const totalEquity = account ? Number(account.cash) + holdValue : 0;
@@ -106,11 +102,11 @@ export function AccountPanel() {
         </div>
         <div className="info-row">
           <span className="label">持仓市值</span>
-          <span className="value"><PriceText value={holdValue} /></span>
+          <span className="value">{valued ? <PriceText value={holdValue} /> : '—'}</span>
         </div>
         <div className="info-row">
           <span className="label">总资产</span>
-          <span className="value"><PriceText value={totalEquity} /></span>
+          <span className="value">{valued ? <PriceText value={totalEquity} /> : '—'}</span>
         </div>
         {mergedEquity != null && (
           <div className="info-row">
@@ -125,22 +121,19 @@ export function AccountPanel() {
         <div className="info-row">
           <span className="label">今日盈亏</span>
           <span className={`value ${dailyPnl >= 0 ? 'up' : 'down'}`}>
-            {dailyPnl >= 0 ? '+' : ''}<PriceText value={dailyPnl} />
+            {valued ? <PriceText prefix={dailyPnl >= 0 ? '+' : ''} value={dailyPnl} /> : '—'}
           </span>
         </div>
         <div className="info-row">
           <span className="label">总盈亏</span>
           <span className={`value ${totalPnl >= 0 ? 'up' : 'down'}`}>
-            {totalPnl >= 0 ? '+' : ''}<PriceText value={totalPnl} />
+            {valued ? <PriceText prefix={totalPnl >= 0 ? '+' : ''} value={totalPnl} /> : '—'}
           </span>
         </div>
         <div className="info-row" style={{ borderTop: '1px solid var(--border-color)', paddingTop: 6, marginTop: 4 }}>
           <span className="label">交易模式</span>
           <span className="value" style={{ fontSize: 11 }}>
             {mode === 'CN' ? '🇨🇳 A股 T+1' : mode === 'HK' ? '🇭🇰 港股 T+0' : '🇺🇸 美股 T+0'}
-            <button className="btn btn-ghost btn-sm" style={{ marginLeft: 6 }} onClick={() => switchMode(mode === 'CN' ? 'HK' : mode === 'HK' ? 'US' : 'CN')}>
-              {mode === 'CN' ? '切港股' : mode === 'HK' ? '切美股' : '切A股'}
-            </button>
           </span>
         </div>
         {isCN && (
@@ -217,13 +210,13 @@ export function AccountPanel() {
                 <div style={{ fontWeight: 600, marginBottom: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                   <span>{pos.symbol}</span>
                   <span className={`value ${pnl >= 0 ? 'up' : 'down'}`} style={{ fontSize: 11 }}>
-                    浮盈 {pnl >= 0 ? '+' : ''}{pnl.toFixed(2)}（{pnlPct >= 0 ? '+' : ''}{pnlPct.toFixed(1)}%）
+                    浮盈 {Number.isFinite(prices[pos.symbol]) ? `${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}（${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}%）` : '—'}
                   </span>
                 </div>
                 <div className="info-row">
                   <span className="label">当日盈亏</span>
                   <span className={`value ${dayPnl >= 0 ? 'up' : 'down'}`} style={{ fontSize: 11 }}>
-                    {dayPnl >= 0 ? '+' : ''}{dayPnl.toFixed(2)}
+                    {Number.isFinite(prices[pos.symbol]) ? (dayPnl >= 0 ? '+' : '')+dayPnl.toFixed(2) : '—'}
                   </span>
                 </div>
                 <div className="info-row">

@@ -5,10 +5,10 @@ import { marketApi, type AiPortfolio } from '../../services/api.client';
 
 export interface AiSelection { kind:'bot'|'opponent'; id:string; name:string; market:string }
 
-export function AiPortfolioLink({name,onClick}:{name:string;onClick:()=>void}) {
+export function AiPortfolioLink({name,market,onClick}:{name:string;market?:string;onClick:()=>void}) {
   const {t} = useI18n();
-  return <button className="ai-portfolio-link" aria-label={name+' · '+t('ai.view')} onClick={onClick}>
-    {name} <small>{t('ai.holdings')} ›</small>
+  return <button className="ai-portfolio-link" aria-label={[name,market,t('ai.view')].filter(Boolean).join(' · ')} onClick={onClick}>
+    {name} <small>{market && market+' · '}{t('ai.holdings')} ›</small>
   </button>;
 }
 
@@ -56,7 +56,7 @@ export function AiPortfolioDialog({selection,onClose}:{selection:AiSelection;onC
       {data.holdings.length ? <div className="allocation-table"><table className="table"><thead><tr>
         <th>{t('ai.stock')}</th><th>{t('ai.shares')}</th><th>{t('ai.value')}</th><th>{t('ai.weight')}</th>
       </tr></thead><tbody>{data.holdings.map(row=><tr key={row.symbol+Math.sign(row.quantity)}>
-        <th scope="row">{row.name}<small>{row.code}{row.estimated && ' · '+t('ai.estimate')}</small></th>
+        <th scope="row">{row.name}<small>{row.code}{row.quantity < 0 && ' · '+t('ai.short')}{row.estimated && ' · '+t('ai.estimate')}</small></th>
         <td>{row.quantity.toLocaleString(lang)}</td><td>{money(row.marketValue)}</td><td>{weight(row.weight)}</td>
       </tr>)}</tbody></table></div> : <p>{t('ai.empty')}</p>}
       {data.equity === null && <p role="status">{t('ai.unpriced')}</p>}
