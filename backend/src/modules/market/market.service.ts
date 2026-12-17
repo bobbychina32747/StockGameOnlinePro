@@ -127,7 +127,8 @@ export class MarketService {
 
     // S2 市场是否开市（供下单校验）；P1 支持按市场判断独立时段
     isMarketOpen(mode) {
-        return constants_1.isTradingTimeFor(mode || 'CN');
+        const data = mode === 'HK' ? this.marketDataHK : mode === 'US' ? this.marketDataUS : this.marketData;
+        return !data?.settlementBlocked && constants_1.isTradingTimeFor(mode || 'CN');
     }
 
     // P4 修复：启动预热——把行情引擎内部价格/波动率/合成盘口立即同步到最新状态
@@ -212,6 +213,7 @@ export class MarketService {
 
     // 三服务器：单市场 tick 处理（行情生成/开盘事件/日终结算/挂单触发）
     async processMarket(market, marketData, counterKey) {
+        if (marketData.settlementBlocked) return;
         let advanceCounter = false;
         try {
             // Phase B P1: 盘后固定价格交易窗口（仅 A 股 15:00-15:30）——不生成行情，下单由 HTTP 路径即时撮合；
@@ -445,7 +447,7 @@ export class MarketService {
             this.logger.error(`[` + market + `] Tick处理异常: ${e.message}`);
         } finally {
             // SECURITY: tick 已生成时无论成功失败都推进计数，防止异常后重复触发日终结算/分红
-            if (advanceCounter) {
+            if (advanceCounter && !marketData.settlementBlocked) {
                 const c = this[counterKey] || 0;
                 this[counterKey] = (c + 1) % 240;
             }
@@ -676,8 +678,8 @@ export class MarketService {
         return symbolMarket(symbol) === 'HK' ? this.marketDataHK : symbolMarket(symbol) === 'US' ? this.marketDataUS : this.marketData;
     }
 
-    getKlines(symbol, timeframe) {
-        return this.marketDataFor(symbol).getKlines(symbol, timeframe);
+    getKlines(symbol, timeframe, before?: string) {
+        return this.marketDataFor(symbol).getKlines(symbol, timeframe, before);
     }
 
     getOrderBook(symbol) {
@@ -755,8 +757,8 @@ export class MarketService {
     }
 
     // ─── B2 回测：多策略 + 真实手续费 + 滑点 + 基准（Phase 6 委托纯引擎） ───
-    backtest(symbol: string, fast: string | number = 5, slow: string | number = 20, timeframe: string = '1min', strategy: string = 'ma_cross', slippageBps: string | number = 0, period: string | number = 14, momentumN: string | number = 10) {
-        const klines = this.marketDataFor(symbol).getKlines(symbol, timeframe);
+    async backtest(symbol: string, fast: string | number = 5, slow: string | number = 20, timeframe: string = '1min', strategy: string = 'ma_cross', slippageBps: string | number = 0, period: string | number = 14, momentumN: string | number = 10) {
+        const klines = await this.marketDataFor(symbol).getBacktestKlines(symbol, timeframe);
         const mode = symbolMarket(symbol);
         // 引擎只用 close 序列；费率/滑点口径与实盘一致（回测≈实盘）
         const bars = klines.map((k) => ({ open: 0, high: 0, low: 0, close: Number(k.close) }));

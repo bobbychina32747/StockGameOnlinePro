@@ -56,8 +56,8 @@ export class MarketController {
     }
 
     @Get('klines')
-    getKlines(@Query('symbol') symbol: string, @Query('timeframe') timeframe: string) {
-        return this.marketService.getKlines(symbol || 'A', timeframe || '1min');
+    getKlines(@Query('symbol') symbol: string, @Query('timeframe') timeframe: string, @Query('before') before?: string) {
+        return this.marketService.getKlines(symbol || 'A', timeframe || '1min', before);
     }
 
     @Get('orderbook')

@@ -30,6 +30,14 @@ interface TradeFill {
 @Injectable()
 export class TradingEngineService {
     private readonly logger: Logger;
+    private readonly blockedMarkets = new Set<string>();
+
+    // 同一个撮合引擎服务三个市场，其他市场的 tick 也会扫描全部挂单。
+    setSettlementBlocked(market: string, blocked: boolean) {
+        if (blocked) this.blockedMarkets.add(market);
+        else this.blockedMarkets.delete(market);
+    }
+
     // P2 撮合引擎独立成类：盘口/撮合/竞价纯逻辑全部在 MatchingEngine（可直接单测）
     private readonly matching: MatchingEngine;
     // maps 别名共享：旧代码（行情引擎/风控/测试）直接访问 this.orderBooks/realBooks/prices 不受影响
@@ -396,6 +404,9 @@ export class TradingEngineService {
         }
         // Phase B P1#7: 禁止跨市场交易——账户与股票必须同市场（费率/T+1/账户隔离一致性的前提）
         const symbolMode = symbolMarket(order.symbol);
+        if (this.blockedMarkets.has(symbolMode)) {
+            return { valid: false, error: '本市场日结写入失败，暂停接受新委托' };
+        }
         if (symbolMode !== (account.marketMode || 'CN')) {
             return { valid: false, error: `禁止跨市场交易：${account.marketMode} 账户不能交易 ${order.symbol}（${symbolMode}）` };
         }
@@ -678,6 +689,7 @@ export class TradingEngineService {
         // ── Phase D 批量预载：按「当前价将成交」预扫，收集 accountId 一次 In 查询（原每单 findOne 的 N+1）──
         const willFillAccountIds = new Set<string>();
         for (const order of pending) {
+            if (this.blockedMarkets.size && this.blockedMarkets.has(symbolMarket(order.symbol))) continue;
             const p = this.prices.get(order.symbol);
             if (p === undefined || p === null)
                 continue;
@@ -694,6 +706,7 @@ export class TradingEngineService {
         const dirtyAccountIds = new Set<string>(); // 本轮已尝试结算的 accountId（Map 条目已过期，使用前单查刷新）
         const fills: any[] = [];
         for (const order of pending) {
+            if (this.blockedMarkets.size && this.blockedMarkets.has(symbolMarket(order.symbol))) continue;
             // SECURITY: 无报价的 symbol 跳过（缺失价格不能当 0 处理，否则误触发成交）
             const currentPrice = this.prices.get(order.symbol);
             if (currentPrice === undefined || currentPrice === null)

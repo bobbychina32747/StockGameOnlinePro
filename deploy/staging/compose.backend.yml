@@ -1,0 +1,14 @@
+# Optional override for the staging project only. Paths are relative to
+# /opt/stockgame/staging/docker-compose.yml (the first Compose file).
+services:
+  backend:
+    container_name: sgp-backend-staging
+    image: sgp-backend-staging:${SGP_STAGING_REV:?Set the reviewed staging git SHA}
+    build:
+      context: ./releases/${SGP_STAGING_REV:?Set the reviewed staging git SHA}/backend
+      dockerfile: docker/Dockerfile.backend
+    cpus: 0.50
+    mem_limit: 700m
+    environment:
+      NODE_OPTIONS: --max-old-space-size=512
+    restart: "on-failure:3"

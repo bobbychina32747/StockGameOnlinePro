@@ -193,6 +193,12 @@ Phase F 新增 `adaptive` 字段（**只给聚合档位，不暴露 takeProfit/s
 timeframe: `1min`（默认）/ `5min` / `60min` / `daily` / `weekly` / `monthly`。
 `[{time, open, high, low, close, volume}]`
 
+本预发布分支默认返回近期已闭合的 1,440 根一分钟线、1,200 根五分钟线或 10,000 根日线，并附上尚未闭合的实时记录。小时图由分钟线聚合，首个小时若可能不完整，则留到前一页。周线和月线由日线聚合。
+
+对 `1min`、`5min`、`60min`、`daily` 可传 `before`，取上一页首条记录的 ISO 时间并按 URL 编码。返回严格早于该时间的历史记录，按时间升序排列。分钟线及日线每页最多 500 条，小时图返回按完整小时边界切分的一页。空数组表示没有更早的数据。
+
+`/market/backtest` 按需读取最多 50,000 根一分钟线或 20,000 根五分钟线用于回测。每市场同时仅扩展一份回测历史，并发冲突返回 HTTP 503。市场状态的 `settlementBlocked` 表示日结写入重试失败，该市场暂停推进并拒绝新委托。
+
 ### GET /market/orderbook?symbol=T1 — 盘口
 `{asks:[{price,size}], bids:[{price,size}], spread}`（合成深度+真实挂单 ≤10 档合并显示）。
 

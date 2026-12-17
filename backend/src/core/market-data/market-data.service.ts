@@ -1,6 +1,6 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
 import { Stock } from '../../infrastructure/database/entities/stock.entity';
 import { Kline } from '../../infrastructure/database/entities/kline.entity';
 // Phase A: 分红事件落库（除权/发息持久化，防重启丢失）
@@ -13,9 +13,10 @@ import * as market_utils_1 from '../../common/market-utils';
 import * as market_maker_1 from './market-maker';
 import * as fundamentals_1 from './fundamentals';
 import * as ai_opponents_1 from './ai-opponents';
-
-// SECURITY: K线启动去重只执行一次（三市场实例共享模块状态）
-let klineDedupDone = false;
+import {
+    appendCandle, Candle, HISTORY_CACHE_LIMITS, persistCandleBatches,
+    READ_PAGE_SIZE, readCandles, retryWrite, Timeframe,
+} from './history-cache';
 
 // R5-⑧ 做市商库存风控阈值（每个做市商 / 每只标的的净库存上下限，单位：股）：
 // 取 ±60,000 股 ≈ 单次报价量的几十倍（MM_PARAMS.quoteSize=800；任务书原按 500 股估的"百倍量级"，
@@ -66,6 +67,7 @@ export interface MarketStateSnapshot {
     macroHistory: any[];
     industryCycles: Record<string, string>;
     fxRates: { CN: number; HK: number; US: number };
+    settlementBlocked: boolean;
     isTradingTime: boolean;
     isPostCloseTrading: boolean;
     tickIntervalMs?: number;
@@ -92,6 +94,9 @@ export class MarketDataService {
     // ─── 依赖（构造函数注入） ───
     private readonly stockRepo: Repository<Stock>;
     private readonly klineRepo: Repository<Kline>;
+    private loadingBacktest = false;
+    private dayWriteFailed = false;
+    get settlementBlocked() { return this.dayWriteFailed; }
     private readonly dividendEventRepo: Repository<DividendEvent>;
     private readonly engine: TradingEngineService;
     private readonly market: string;
@@ -393,50 +398,29 @@ export class MarketDataService {
             this.macroEvents.push({ ...def, dueDay: def.offset + Math.floor(Math.random() * 5) });
         }
         // S1 历史持久化：若 klines 表已有历史则恢复，否则生成 30 天初始历史并落库
-        // SECURITY: 启动一次性去重（保留每个 symbol/timeframe/time 中 id 最大的一行），防止旧库重复行继续膨胀
-        if (!klineDedupDone) {
-            klineDedupDone = true;
-            try {
-                const dupCheck = await this.klineRepo.manager.query('SELECT COUNT(*) AS c FROM (SELECT 1 FROM klines GROUP BY symbol, timeframe, time HAVING COUNT(*) > 1)');
-                const dupCount = Number(dupCheck && dupCheck[0] && dupCheck[0].c) || 0;
-                if (dupCount > 0) {
-                    this.logger.warn('检测到 ' + dupCount + ' 组重复 K 线，开始去重（保留每组 id 最大行）...');
-                    await this.klineRepo.manager.query('DELETE FROM klines WHERE id NOT IN (SELECT MAX(id) FROM klines GROUP BY symbol, timeframe, time)');
-                    this.logger.log('K 线历史去重完成');
-                }
-            } catch (e) {
-                this.logger.warn('K 线去重跳过: ' + (e && e.message ? e.message : e));
+        const historyCount = await this.restoreHistoryCache();
+        const missingDays = Math.max(0, 30 - this.gameDay);
+        // 中断后从上一根收盘价继续，避免以初始发行价覆盖已经生成的走势。
+        if (missingDays && this.gameDay > 0) {
+            for (const st of this.stocks.values()) {
+                const last = st.klineDaily[st.klineDaily.length - 1];
+                if (!last) continue;
+                st.price = st.prevTickPrice = st.prevClose = last.close;
+                st.dayOpen = st.dayHigh = st.dayLow = last.close;
             }
         }
-        // 三服务器：仅加载本市场的 K 线（原实现全表加载×3，277MB 库会产生数 GB 级瞬时内存峰值）
-        const ownSymbols = [...this.stocks.keys()];
-        const allHistory = ownSymbols.length > 0
-            ? await this.klineRepo.find({ where: { symbol: In(ownSymbols) }, order: { time: 'ASC' } })
-            : [];
-        const historyRows = allHistory.filter((r) => this.stocks.has(r.symbol));
-        if (historyRows.length > 0) {
-            this.restoreFromHistory(historyRows);
-            // S1 补齐：恢复的天数不足 30 天则补生成（内存，不落库）
-            const missingDays = Math.max(0, 30 - this.gameDay);
-            for (let d = 0; d < missingDays; d++) {
-                for (let t = 0; t < constants_1.MARKET.TICKS_PER_DAY; t++) {
-                    await this.generateTick();
-                }
-                await this.endOfDay(true);
+        // 按天提交初始行情，否则被短窗口淘汰的分钟线永远无法用于回测。
+        for (let d = 0; d < missingDays; d++) {
+            for (let t = 0; t < constants_1.MARKET.TICKS_PER_DAY; t++) {
+                await this.generateTick();
             }
-            this.logger.log(`[S1] 已恢复历史K线 ${historyRows.length} 条, 从第 ${this.gameDay} 个交易日继续（补齐 ${missingDays} 天）`);
-        } else {
-            for (let d = 0; d < 30; d++) {
-                for (let t = 0; t < constants_1.MARKET.TICKS_PER_DAY; t++) {
-                    await this.generateTick();
-                }
-                await this.endOfDay(true); // skipPersist：初始30天仅内存生成(快速)
-            }
-            // 注意：不重置 gameDay，历史 30 天用 0..29，实时从 30 开始，避免 K 线时间戳重叠
-            this.logger.log(`市场数据已初始化(首次): ${dbStocks.length} 只股票, 30天历史已生成并落库`);
+            await this.endOfDay();
         }
         // P1 全生命周期历史：补齐上市日至 30 天窗口前的日线历史（周/月线由日线聚合，只落库一次）
         await this.generatePreHistoryForAll();
+        const { heapUsed, rss } = process.memoryUsage();
+        this.logger.log(`[S1] ${this.market} 已恢复近期K线 ${historyCount} 条, 从第 ${this.gameDay} 个交易日继续（补齐 ${missingDays} 天）`
+            + ` heap=${Math.ceil(heapUsed / 1048576)}MiB rss=${Math.ceil(rss / 1048576)}MiB`);
         // 恢复/生成后：确保最新价格作为开盘基准
         for (const st of this.stocks.values()) {
             const last = st.klineDaily[st.klineDaily.length - 1];
@@ -563,7 +547,7 @@ export class MarketDataService {
     }
 
     async generateTick() {
-        if (this.stocks.size === 0)
+        if (this.dayWriteFailed || this.stocks.size === 0)
             return [];
         const results = [];
         const regimes = this.marketRegime;
@@ -1424,9 +1408,7 @@ export class MarketDataService {
         // 1min：用起始分钟索引判断（原实现用 getMinutes() 每小时回绕，产生重复时间戳）
         if (!stock.current1min || stock.current1min.startMinute !== minute) {
             if (stock.current1min) {
-                stock.kline1min.push(stock.current1min);
-                if (stock.kline1min.length > 50000)
-                    stock.kline1min.shift();
+                appendCandle(stock.kline1min, stock.current1min, '1min');
             }
             // 价格连续性：新 bar 的 open = 上一条 close（相邻 bar 区间自然交叠，消除图表割裂）
             const prevClose1 = stock.kline1min.length > 0 ? Number(stock.kline1min[stock.kline1min.length - 1].close) : price;
@@ -1445,9 +1427,7 @@ export class MarketDataService {
         // 5min：用起始五分钟索引判断（原实现用 getMinutes() 回绕，每个周期错误新建 bar）
         if (!stock.current5min || stock.current5min.startFiveIdx !== fiveIdx) {
             if (stock.current5min) {
-                stock.kline5min.push(stock.current5min);
-                if (stock.kline5min.length > 20000)
-                    stock.kline5min.shift();
+                appendCandle(stock.kline5min, stock.current5min, '5min');
             }
             const prevClose5 = stock.kline5min.length > 0 ? Number(stock.kline5min[stock.kline5min.length - 1].close) : price;
             stock.current5min = {
@@ -1474,18 +1454,17 @@ export class MarketDataService {
             stock.currentDaily.volume = stock.dayVolume;
         }
     }
-    // S1 从 klines 表恢复历史（1min/5min/daily + gameDay + 价格）
     // P1 全生命周期历史：按上市日补齐 2024-01-01（游戏纪元）之前的日线历史
     // 随机游走 + 漂移校准到既有首根日线开盘价，保证与游戏内历史无缝衔接；只落库一次（存在即跳过）
     async generatePreHistoryForAll() {
         const BASE = new Date(2024, 0, 1).getTime();
-        const batch = [];
         let total = 0;
         for (const stock of this.stocks.values()) {
-            if (!stock.klineDaily || stock.klineDaily.length === 0)
+            if (!stock.klineDaily?.length || stock.klineDaily.length >= HISTORY_CACHE_LIMITS.daily)
                 continue;
             const oldest = new Date(stock.klineDaily[0].time).getTime();
             const listYear = parseInt((stock.listDate || '2010').slice(0, 4), 10) || 2010;
+            if (oldest <= new Date(listYear, 0, 1).getTime()) continue;
             // 上市日到 2024-01-01 的交易日数（跳过周末，上限 9000 天≈34 年）
             let tradingDays = 0;
             for (let t = new Date(listYear, 0, 1); t.getTime() < BASE; t.setDate(t.getDate() + 1)) {
@@ -1542,114 +1521,90 @@ export class MarketDataService {
                         b.close = Number((b.close * scale).toFixed(2));
                     }
                 }
-                stock.klineDaily = [...bars, ...stock.klineDaily];
-                for (const b of bars) {
-                    try {
-                        batch.push(this.klineRepo.create({
-                            symbol: stock.symbol, timeframe: 'daily',
-                            time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume,
-                        }));
-                    }
-                    catch (e) { }
-                }
+                await persistCandleBatches(this.klineRepo, stock.symbol, 'daily', bars);
+                stock.klineDaily = bars.concat(stock.klineDaily).slice(-HISTORY_CACHE_LIMITS.daily);
                 total += bars.length;
                 this.logger.log('全生命周期历史: ' + stock.symbol + ' 补 ' + bars.length + ' 根日线（自 ' + (stock.listDate || '上市') + '）');
             }
         }
-        // SECURITY: 40 万行一次性 save 会触发 Maximum call stack size exceeded，按 2000 行分批落库
-        if (batch.length > 0) {
-            const CHUNK = 2000;
-            let saved = 0;
-            for (let i = 0; i < batch.length; i += CHUNK) {
-                const chunk = batch.slice(i, i + CHUNK);
-                try {
-                    await this.klineRepo.save(chunk);
-                    saved += chunk.length;
-                }
-                catch (e) {
-                    this.logger.error('全生命周期日线落库失败（批次 ' + i + '）: ' + (e && e.message ? e.message : e));
-                }
-            }
-            this.logger.log('全生命周期日线落库完成: ' + saved + '/' + batch.length);
-        }
         this.logger.log('全生命周期历史补齐完成，共 ' + total + ' 根日线');
     }
-    restoreFromHistory(rows) {
-        const BASE = new Date(2024, 0, 1).getTime();
-        const DAY_MS = 86400000;
-        const byStock = {};
-        for (const r of rows) {
-            if (!byStock[r.symbol])
-                byStock[r.symbol] = { '1min': [], '5min': [], daily: [] };
-            const bar = {
-                time: new Date(r.time),
-                open: r.open, high: r.high, low: r.low, close: r.close, volume: r.volume,
-            };
-            if (r.timeframe === '1min') byStock[r.symbol]['1min'].push(bar);
-            else if (r.timeframe === '5min') byStock[r.symbol]['5min'].push(bar);
-            else byStock[r.symbol].daily.push(bar);
-        }
-        const dedupe = (arr) => {
-            const seen = new Set();
-            return arr.filter((b) => {
-                const k = new Date(b.time).getTime();
-                if (seen.has(k))
-                    return false;
-                seen.add(k);
-                return true;
-            });
-        };
-        let maxDay = -1;
-        for (const st of this.stocks.values()) {
-            const h = byStock[st.symbol] || { '1min': [], '5min': [], daily: [] };
-            st.kline1min = dedupe(h['1min']);
-            st.kline5min = dedupe(h['5min']);
-            st.klineDaily = dedupe(h.daily);
-            for (const d of st.klineDaily) {
-                const day = Math.floor((new Date(d.time).getTime() - BASE) / DAY_MS);
-                if (day > maxDay)
-                    maxDay = day;
+    // 每只股票只恢复最新窗口。日期取全市场最大值，避免后读的新股回拨交易日。
+    private async restoreHistoryCache() {
+        const base = new Date(2024, 0, 1).getTime();
+        let count = 0;
+        for (const stock of this.stocks.values()) {
+            stock.klineDaily = await readCandles(this.klineRepo, stock.symbol, 'daily', HISTORY_CACHE_LIMITS.daily);
+            count += stock.klineDaily.length;
+            const last = stock.klineDaily[stock.klineDaily.length - 1];
+            if (last) {
+                const day = Math.floor((last.time.getTime() - base) / 86400000);
+                this.gameDay = Math.max(this.gameDay, day + 1);
             }
         }
-        this.gameDay = maxDay + 1;
+        // 未提交日线的孤立分钟记录不参与实时重放，也不删除旧库数据。
+        const before = new Date(2024, 0, 1 + this.gameDay);
+        for (const stock of this.stocks.values()) {
+            const load = (tf: Timeframe) => readCandles(this.klineRepo, stock.symbol, tf, HISTORY_CACHE_LIMITS[tf], before);
+            stock.kline1min = await load('1min');
+            stock.kline5min = await load('5min');
+            count += stock.kline1min.length + stock.kline5min.length;
+        }
+        return count;
     }
+
+    private async persistTradingDay() {
+        const start = new Date(2024, 0, 1 + this.gameDay).getTime();
+        const end = new Date(2024, 0, 2 + this.gameDay).getTime();
+        const today = (bars: Candle[], current: Candle | null) => {
+            const result = bars.filter(bar => bar.time.getTime() >= start && bar.time.getTime() < end);
+            if (current) result.push(current);
+            return result;
+        };
+        // 最新日线决定重启时的交易日。同一市场整日提交，重试前完整回滚。
+        const commit = () => this.klineRepo.manager.transaction(async manager => {
+            const repo = manager.getRepository(Kline);
+            for (const stock of this.stocks.values()) {
+                const { symbol, kline1min, kline5min, current1min, current5min, currentDaily } = stock;
+                await persistCandleBatches(repo, symbol, '1min', today(kline1min, current1min));
+                await persistCandleBatches(repo, symbol, '5min', today(kline5min, current5min));
+                if (currentDaily) await persistCandleBatches(repo, symbol, 'daily', [currentDaily]);
+            }
+        });
+        await retryWrite(commit);
+    }
+
     async endOfDay(skipPersist = false) {
+        if (!skipPersist) {
+            try {
+                await this.persistTradingDay();
+                if (this.dayWriteFailed) this.engine?.setSettlementBlocked(this.market, false);
+                this.dayWriteFailed = false;
+            } catch (error) {
+                this.dayWriteFailed = true;
+                this.engine?.setSettlementBlocked(this.market, true);
+                this.logger.error('日结写入两次失败，暂停本市场行情 ' + this.market + ' day=' + this.gameDay);
+                throw error;
+            }
+        }
         // 内在价值每日微增（基本面缓慢向好，泡沫度相对下降）
         for (const st of this.stocks.values()) {
             st.intrinsic = (Number(st.intrinsic) || Number(st.price)) * 1.001;
         }
-        const batchKlines = [];
         // P1 隔夜跳空：每市场每夜一次的市场级冲击（先于个股循环计算，全市场共享）
         const overnightMarketShock = market_math_1.drawOvernightMarketShock(undefined, this.randn.bind(this));
         for (const stock of this.stocks.values()) {
-            // S1 持久化：1min / 5min / daily 全部落库（重启可恢复历史）
-            const persistBar = (timeframe, bar) => {
-                try {
-                    batchKlines.push(this.klineRepo.create({
-                        symbol: stock.symbol,
-                        timeframe,
-                        time: bar.time,
-                        open: bar.open,
-                        high: bar.high,
-                        low: bar.low,
-                        close: bar.close,
-                        volume: bar.volume,
-                    }));
-                } catch (e) { }
-            };
             if (stock.current1min) {
-                stock.kline1min.push(stock.current1min);
+                appendCandle(stock.kline1min, stock.current1min, '1min');
                 // FIX(K线重复): 不再单独落库，统一由下方「当天完整落库」写入，避免最后一根 1min 被重复落库
                 stock.current1min = null;
             }
             if (stock.current5min) {
-                stock.kline5min.push(stock.current5min);
+                appendCandle(stock.kline5min, stock.current5min, '5min');
                 stock.current5min = null;
             }
             if (stock.currentDaily) {
-                stock.klineDaily.push(stock.currentDaily);
-                if (!skipPersist)
-                    persistBar('daily', stock.currentDaily);
+                appendCandle(stock.klineDaily, stock.currentDaily, 'daily');
                 stock.currentDaily = null;
             }
             // P1 隔夜跳空模型：昨收=今日收盘，开盘=昨收×(1+缺口)；缺口写入 lastReturn 让 GARCH 感知隔夜冲击
@@ -1684,45 +1639,6 @@ export class MarketDataService {
             stock.trendDirection = 0;
             stock.trendAccumulated = 0;
         }
-        // S1 补：当天完整 1min/5min 落库（current 只是最后一根，完整历史必须全量）
-        if (!skipPersist) {
-            const dayStart = new Date(2024, 0, 1 + this.gameDay).getTime();
-            for (const stock of this.stocks.values()) {
-                for (const bar of stock.kline1min) {
-                    if (new Date(bar.time).getTime() >= dayStart) {
-                        try {
-                            batchKlines.push(this.klineRepo.create({
-                                symbol: stock.symbol, timeframe: '1min',
-                                time: bar.time, open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume,
-                            }));
-                        } catch (e) { }
-                    }
-                }
-                for (const bar of stock.kline5min) {
-                    if (new Date(bar.time).getTime() >= dayStart) {
-                        try {
-                            batchKlines.push(this.klineRepo.create({
-                                symbol: stock.symbol, timeframe: '5min',
-                                time: bar.time, open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume,
-                            }));
-                        } catch (e) { }
-                    }
-                }
-            }
-        }
-        // 批量写入（daily + 当天完整 1min/5min）
-        if (batchKlines.length > 0) {
-            try {
-                await this.klineRepo.save(batchKlines);
-            } catch (e) {
-                this.logger.error('K线落库失败（第1次）: ' + (e && e.message ? e.message : e));
-                try {
-                    await this.klineRepo.save(batchKlines);
-                } catch (e2) {
-                    this.logger.error('K线落库失败（重试仍失败，今日K线可能丢失）: ' + (e2 && e2.message ? e2.message : e2));
-                }
-            }
-        }
         // ─── P3 每日基本面管线：行业周期演化 → 基本面演化/PEAD 递减 → 宏观日历 → 新闻持久影响衰减 ───
         this.evolveIndustryCycles();
         this.evolveFundamentalsDaily();
@@ -1736,6 +1652,7 @@ export class MarketDataService {
         this.updateMarketRegime();
         this.decayFactors();
         this.gameDay++;
+        if (!skipPersist) await new Promise<void>(resolve => setImmediate(resolve));
     }
     updateMarketRegime() {
         const probs = constants_1.STATE_TRANSITIONS[this.marketRegime];
@@ -2000,10 +1917,61 @@ export class MarketDataService {
         }
         return list;
     }
-    getKlines(symbol, timeframe) {
+    getKlines(symbol: string, timeframe: string, before?: string) {
         const stock = this.stocks.get(symbol);
-        if (!stock)
-            return [];
+        if (!stock) return [];
+        if (before === undefined) {
+            if (timeframe === '60min') {
+                return this.hourlyPage(stock, stock.kline1min.length === HISTORY_CACHE_LIMITS['1min']);
+            }
+            return this.formatKlines(stock, timeframe);
+        }
+        if (typeof before !== 'string' || !Number.isFinite(Date.parse(before))) {
+            throw new BadRequestException('before 必须是有效的时间戳');
+        }
+        const cursor = new Date(before);
+        if (timeframe === '60min') {
+            const limit = HISTORY_CACHE_LIMITS['1min'];
+            return readCandles(this.klineRepo, symbol, '1min', limit + 1, cursor)
+                .then(kline1min => this.hourlyPage({ kline1min }, kline1min.length > limit));
+        }
+        if (timeframe !== '1min' && timeframe !== '5min' && timeframe !== 'daily') {
+            throw new BadRequestException('历史翻页仅支持 1min、5min、60min、daily');
+        }
+        return readCandles(this.klineRepo, symbol, timeframe, READ_PAGE_SIZE, cursor);
+    }
+
+    // 分页只在整小时边界断开，最老一小时若可能不全则留给下一页。
+    private hourlyPage(stock, mayHaveOlder: boolean) {
+        const hours = this.formatKlines(stock, '60min');
+        return mayHaveOlder && hours.length > 1 ? hours.slice(1) : hours;
+    }
+
+    // 分钟级回测沿用原有跨度。按需扩展一次快照，不把冷数据写回常驻缓存。
+    async getBacktestKlines(symbol: string, timeframe: string) {
+        const stock = this.stocks.get(symbol);
+        if (!stock) return [];
+        if (timeframe !== '1min' && timeframe !== '5min' && timeframe !== '60min') {
+            return this.formatKlines(stock, timeframe);
+        }
+        if (this.loadingBacktest) throw new ServiceUnavailableException('本市场正在读取回测历史，请稍后重试');
+        const tf = timeframe === '5min' ? '5min' : '1min';
+        const key = tf === '5min' ? 'kline5min' : 'kline1min';
+        const limit = tf === '5min' ? 20000 : 50000;
+        if (stock[key].length < HISTORY_CACHE_LIMITS[tf]) return this.formatKlines(stock, timeframe);
+        const recent = stock[key].slice();
+        const current = tf === '5min' ? 'current5min' : 'current1min';
+        const pending = stock[current] ? { ...stock[current] } : null;
+        this.loadingBacktest = true;
+        try {
+            const older = await readCandles(this.klineRepo, symbol, tf, limit - recent.length, recent[0].time);
+            return this.formatKlines({ [key]: older.concat(recent), [current]: pending }, timeframe);
+        } finally {
+            this.loadingBacktest = false;
+        }
+    }
+
+    private formatKlines(stock, timeframe) {
         const agg = (bars, group) => {
             const out = [];
             let cur = null;
@@ -2085,9 +2053,10 @@ export class MarketDataService {
             // P5: 动态汇率（HK/US 逐日演化，划转即时使用）
             fxRates: constants_1.getFxRates(),
             // P1: 本市场实时开市状态（含节假日历判断），供前端休市遮罩/下单禁用使用
-            isTradingTime: constants_1.isTradingTimeFor(this.market),
+            settlementBlocked: this.dayWriteFailed,
+            isTradingTime: !this.dayWriteFailed && constants_1.isTradingTimeFor(this.market),
             // Phase B: 盘后固定价格交易窗口（仅 CN 15:00-15:30）
-            isPostCloseTrading: constants_1.afterHoursStageFor(this.market) !== null,
+            isPostCloseTrading: !this.dayWriteFailed && constants_1.afterHoursStageFor(this.market) !== null,
         };
     }
     applyFactorImpulse(factor, impact) {
